@@ -17,11 +17,13 @@ import {
 	StyledInput,
 	useVIntl,
 } from '@modrinth/ui'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
+import ModpackInstallDirectoryModal from '@/components/ui/install_flow/ModpackInstallDirectoryModal.vue'
 import AddDomainModal from '@/components/ymcl/AddDomainModal.vue'
 import DomainImg from '@/components/ymcl/DomainImg.vue'
+import { install_create_modpack_instance, wait_for_install_job } from '@/helpers/install'
 import {
 	PERSONAL_DOMAIN_ID,
 	ymcl,
@@ -32,10 +34,6 @@ import {
 	type YmclExternalProvider,
 	type YmclUnionStatus,
 } from '@/helpers/ymcl'
-import {
-	install_create_modpack_instance,
-	wait_for_install_job,
-} from '@/helpers/install'
 import { useYmclStore } from '@/store/ymcl'
 
 const { handleError, addNotification } = injectNotificationManager()
@@ -43,6 +41,8 @@ const { formatMessage } = useVIntl()
 const ymclStore = useYmclStore()
 
 const addDomainModal = ref<InstanceType<typeof AddDomainModal>>()
+const installDirectoryModal =
+	useTemplateRef<InstanceType<typeof ModpackInstallDirectoryModal>>('installDirectoryModal')
 const username = ref('')
 const password = ref('')
 const externalProviders = ref<YmclExternalProvider[] | null>(null)
@@ -170,8 +170,17 @@ async function installPack(pack: InteropPackEntry) {
 	if (!domain || !pack.artifact || installingId.value) return
 	installingId.value = pack.id
 	try {
+		const minecraftDirectory = await installDirectoryModal.value?.selectDirectory({
+			name: pack.name || pack.id,
+		})
+		if (minecraftDirectory === undefined || activeInterop.value?.id !== domain.id) return
 		const archive: InteropArtifactDownload = await ymcl.interopPackDownload(domain.id, pack.id)
-		const job = await install_create_modpack_instance({ type: 'fromFile', path: archive.path }, null)
+		if (activeInterop.value?.id !== domain.id) return
+		const job = await install_create_modpack_instance(
+			{ type: 'fromFile', path: archive.path },
+			null,
+			minecraftDirectory,
+		)
 		// 等导入落定再报成功：失败走 handleError 保留现场
 		await wait_for_install_job(job.job_id)
 		installedId.value = pack.id
@@ -857,4 +866,5 @@ async function switchRole(roleId: string) {
 		</template>
 	</div>
 	<AddDomainModal ref="addDomainModal" />
+	<ModpackInstallDirectoryModal ref="installDirectoryModal" />
 </template>

@@ -5,7 +5,9 @@ import {
 	Checkbox,
 	Combobox,
 	defineMessages,
+	type ExternalMinecraftRoot,
 	injectNotificationManager,
+	MinecraftDirectorySelect,
 	NewModal,
 	useVIntl,
 } from '@modrinth/ui'
@@ -20,6 +22,7 @@ import {
 	wait_for_install_job,
 } from '@/helpers/install'
 import { list, run } from '@/helpers/instance'
+import { getMinecraftDirectoryPreferences } from '@/helpers/minecraft-directories'
 import type { GameInstance } from '@/helpers/types'
 import {
 	catchUpPackUpdate,
@@ -200,6 +203,17 @@ const selectedInstanceId = ref('')
 const onlyMatching = ref(true)
 const checked = ref<Set<string>>(new Set())
 const vanillaName = ref('')
+const minecraftDirectories = ref<ExternalMinecraftRoot[]>([])
+const minecraftDirectoryPath = ref<string | null>(null)
+const createsInstance = computed(() => ['pack-new', 'enhanced', 'vanilla'].includes(mode.value))
+const minecraftDirectory = computed(
+	() =>
+		minecraftDirectories.value.find(
+			(entry) =>
+				entry.path === minecraftDirectoryPath.value &&
+				(mode.value === 'vanilla' || entry.mode === 'isolated'),
+		) ?? null,
+)
 
 const serverOptions = computed(() =>
 	servers.value.map((server) => ({
@@ -337,6 +351,7 @@ async function join() {
 	}
 	working.value = true
 	try {
+		const targetDirectory = minecraftDirectory.value
 		let instanceId = selectedInstanceId.value
 		if (mode.value === 'vanilla') {
 			if (!requiredVersion.value) {
@@ -356,6 +371,7 @@ async function join() {
 				loaderVersion: null,
 				adjuncts: [],
 				iconPath: null,
+				minecraftDirectory: targetDirectory,
 			})
 			const settled = await wait_for_install_job(job.job_id)
 			instanceId = settled.target.instance_id ?? ''
@@ -388,6 +404,7 @@ async function join() {
 				const job = await install_create_modpack_instance(
 					{ type: 'fromFile', path: archive.path },
 					{ name },
+					targetDirectory,
 				)
 				const settled = await wait_for_install_job(job.job_id)
 				instanceId = settled.target.instance_id ?? ''
@@ -441,6 +458,9 @@ defineExpose({
 		instances.value = []
 		selectedInstanceId.value = ''
 		checked.value = new Set()
+		const preferences = getMinecraftDirectoryPreferences()
+		minecraftDirectories.value = preferences.directories
+		minecraftDirectoryPath.value = preferences.defaultPath
 		modal.value?.show()
 		await loadInstances()
 		try {
@@ -715,6 +735,14 @@ defineExpose({
 								}}
 							</p>
 						</template>
+
+						<MinecraftDirectorySelect
+							v-if="createsInstance"
+							v-model="minecraftDirectoryPath"
+							:directories="minecraftDirectories"
+							:disabled="working"
+							:isolated-only="mode !== 'vanilla'"
+						/>
 
 						<template
 							v-if="

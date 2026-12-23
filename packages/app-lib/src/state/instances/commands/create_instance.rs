@@ -1,7 +1,10 @@
-use crate::launcher::get_loader_version_from_profile;
+use crate::launcher::{
+    ExternalGameDirMode, get_loader_version_from_profile, is_minecraft_root,
+    is_version_isolated_game_dir,
+};
 use crate::state::instances::{
-    ContentSet, ContentSetStatus, ContentSourceKind, Instance,
-    InstanceLaunchOverrides, InstanceLink, LoaderComponent,
+    ContentSet, ContentSetStatus, ContentSourceKind, ExternalMinecraftRoot,
+    Instance, InstanceLaunchOverrides, InstanceLink, LoaderComponent,
     adapters::sqlite::{
         config_sync_rows, content_rows, instance_rows, loader_component_rows,
     },
@@ -32,6 +35,8 @@ pub struct CreateInstance {
     pub symlink_target: Option<String>,
     #[serde(default)]
     pub game_dir_override: Option<String>,
+    #[serde(default)]
+    pub minecraft_directory: Option<ExternalMinecraftRoot>,
 }
 
 pub(crate) async fn create_instance(
@@ -40,18 +45,52 @@ pub(crate) async fn create_instance(
 ) -> crate::Result<Instance> {
     trace!("Creating new instance. {}", input.name);
 
-    let (path, full_path) =
-        resolve_instance_path(&input.name, input.path.as_deref(), state)
-            .await?;
+    let external_versions = input
+        .minecraft_directory
+        .as_ref()
+        .map(minecraft_versions_dir)
+        .transpose()?;
+    let (path, full_path) = resolve_instance_path(
+        &input.name,
+        input.path.as_deref(),
+        external_versions.as_deref(),
+        state,
+    )
+    .await?;
+    let external_version = external_versions
+        .as_ref()
+        .map(|versions| versions.join(&path));
+    let game_dir_override =
+        match (&input.minecraft_directory, &external_version) {
+            (Some(directory), Some(version)) => Some(
+                if directory.mode == ExternalGameDirMode::Shared {
+                    &directory.path
+                } else {
+                    version
+                }
+                .to_string_lossy()
+                .into_owned(),
+            ),
+            _ => input.game_dir_override,
+        };
 
     if let Some(symlink_target) = &input.symlink_target {
         io::create_symlink(symlink_target, &full_path).await?;
+    } else if external_version.is_some() {
+        io::create_dir_all(state.directories.instances_dir()).await?;
+        io::create_dir(&full_path).await?;
     } else {
         io::create_dir_all(&full_path).await?;
     }
 
+    let mut reserved_version = None;
     let result = async {
-        if let Some(game_dir_override) = input.game_dir_override.as_deref() {
+        if let (Some(versions), Some(version)) = (&external_versions, &external_version) {
+            io::create_dir_all(versions).await?;
+            io::create_dir(version).await?;
+            reserved_version = Some(version);
+        }
+        if let Some(game_dir_override) = game_dir_override.as_deref() {
             // External game directories are created before the launcher
             // resolves them with `canonicalize` during installation.
             io::create_dir_all(&PathBuf::from(game_dir_override)).await?;
@@ -103,7 +142,7 @@ pub(crate) async fn create_instance(
             linked_version_id: None,
             linked_version_json_path: None,
             linked_game_dir_mode: None,
-            game_dir_override: input.game_dir_override,
+            game_dir_override,
             created: now,
             modified: now,
             last_played: None,
@@ -176,6 +215,9 @@ pub(crate) async fn create_instance(
     .await;
 
     if result.is_err() {
+        if let Some(version) = reserved_version {
+            let _ = io::remove_dir_all(version).await;
+        }
         let _ = io::remove_dir_all(&full_path).await;
     }
 
@@ -185,6 +227,7 @@ pub(crate) async fn create_instance(
 pub(crate) async fn resolve_instance_path(
     name: &str,
     path: Option<&str>,
+    external_versions: Option<&Path>,
     state: &State,
 ) -> crate::Result<(String, std::path::PathBuf)> {
     let base_path = path
@@ -193,7 +236,7 @@ pub(crate) async fn resolve_instance_path(
     let mut path = base_path.clone();
     let mut full_path = state.directories.instances_dir().join(&path);
 
-    if path_available(&path, &full_path, state).await? {
+    if path_available(&path, &full_path, external_versions, state).await? {
         return Ok((path, full_path));
     }
 
@@ -202,7 +245,7 @@ pub(crate) async fn resolve_instance_path(
         path = format!("{base_path} ({which})");
         full_path = state.directories.instances_dir().join(&path);
 
-        if path_available(&path, &full_path, state).await? {
+        if path_available(&path, &full_path, external_versions, state).await? {
             return Ok((path, full_path));
         }
 
@@ -210,19 +253,28 @@ pub(crate) async fn resolve_instance_path(
     }
 }
 
-fn is_version_isolated_game_dir(path: &Path) -> bool {
-    path.parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case("versions"))
+fn minecraft_versions_dir(
+    root: &ExternalMinecraftRoot,
+) -> crate::Result<PathBuf> {
+    if !root.path.is_absolute() || !is_minecraft_root(&root.path) {
+        return Err(crate::ErrorKind::InputError(
+            "Minecraft directory must be an absolute path to a .minecraft folder".to_owned(),
+        ).into());
+    }
+    Ok(root.path.join("versions"))
 }
 
 async fn path_available(
     path: &str,
-    full_path: &std::path::Path,
+    full_path: &Path,
+    external_versions: Option<&Path>,
     state: &State,
 ) -> crate::Result<bool> {
-    if full_path.exists() {
+    if full_path.symlink_metadata().is_ok()
+        || external_versions.is_some_and(|versions| {
+            versions.join(path).symlink_metadata().is_ok()
+        })
+    {
         return Ok(false);
     }
 
@@ -353,8 +405,20 @@ fn content_source_kind(link: &InstanceLink) -> ContentSourceKind {
 }
 
 fn sanitize_instance_name(input: &str) -> String {
-    input.trim().replace(
-        ['/', '\\', '?', '*', ':', '\'', '\"', '|', '<', '>', '!'],
-        "_",
-    )
+    let name = input
+        .trim()
+        .replace(|c: char| c.is_control() || "/\\?*:'\"|<>!".contains(c), "_");
+    let name = name.trim_end_matches(['.', ' ']);
+    match name {
+        "" => "Instance".to_owned(),
+        name if name.eq_ignore_ascii_case(".minecraft") => format!("_{name}"),
+        name if path_util::SafeRelativeUtf8UnixPathBuf::try_from(
+            name.to_owned(),
+        )
+        .is_err() =>
+        {
+            format!("_{name}")
+        }
+        name => name.to_owned(),
+    }
 }

@@ -3,27 +3,25 @@ import type {
 	AbstractWebNotificationManager,
 	CreationFlowContextValue,
 	CreationFlowModal,
+	ExternalMinecraftRoot,
 	SymlinkMethodChoice,
 } from '@modrinth/ui'
 import { defineMessages, useVIntl } from '@modrinth/ui'
-import { join } from '@tauri-apps/api/path'
 import { inject, provide, ref, useTemplateRef } from 'vue'
 import type { ComponentExposed } from 'vue-component-type-helpers'
 import { useRouter } from 'vue-router'
 
-import type UnknownPackWarningModal from '@/components/ui/install_flow/UnknownPackWarningModal.vue'
+import type ModpackInstallDirectoryModal from '@/components/ui/install_flow/ModpackInstallDirectoryModal.vue'
 import type ModpackAlreadyInstalledModal from '@/components/ui/modal/ModpackAlreadyInstalledModal.vue'
 import { trackEvent } from '@/helpers/analytics'
 import { get_project_versions, get_search_results } from '@/helpers/cache.js'
 import { getCurseForgeFiles, hasCompatibleCurseForgeFile } from '@/helpers/curseforge'
-import { install_job_listener } from '@/helpers/events.js'
 import { import_instance } from '@/helpers/import.js'
 import {
 	type CreatePackLocation,
 	install_create_instance,
 	install_create_modpack_instance,
 	install_get_modpack_preview,
-	type InstallJobSnapshot,
 	wait_for_install_job,
 } from '@/helpers/install'
 import { check_symlink_capability, list } from '@/helpers/instance'
@@ -42,10 +40,6 @@ const symlinkMessages = defineMessages({
 })
 
 const modpackMessages = defineMessages({
-	installing: {
-		id: 'app.drop.modpack-installing',
-		defaultMessage: 'Installing modpack...',
-	},
 	installed: {
 		id: 'app.drop.modpack-installed-success',
 		defaultMessage: 'Modpack installed successfully',
@@ -97,8 +91,9 @@ export function setupCreationModal(
 
 	const installationModal =
 		useTemplateRef<ComponentExposed<typeof CreationFlowModal>>('installationModal')
-	const unknownPackWarningModal =
-		useTemplateRef<InstanceType<typeof UnknownPackWarningModal>>('unknownPackWarningModal')
+	const modpackInstallDirectoryModal = useTemplateRef<
+		InstanceType<typeof ModpackInstallDirectoryModal>
+	>('modpackInstallDirectoryModal')
 	const modpackAlreadyInstalledModal = ref<InstanceType<typeof ModpackAlreadyInstalledModal>>()
 
 	function setModpackAlreadyInstalledModal(
@@ -132,6 +127,7 @@ export function setupCreationModal(
 		versionId: string,
 		name: string,
 		iconUrl?: string,
+		minecraftDirectory?: ExternalMinecraftRoot | null,
 	) {
 		await install_create_modpack_instance(
 			{
@@ -142,6 +138,7 @@ export function setupCreationModal(
 				icon_url: iconUrl,
 			},
 			{ name },
+			minecraftDirectory,
 		).catch(handleError)
 		trackEvent('InstanceCreate', { source: 'CreationModalModpack' })
 	}
@@ -228,7 +225,13 @@ export function setupCreationModal(
 
 			if (config.modpackSelection.value) {
 				const { projectId, versionId, name, iconUrl } = config.modpackSelection.value
-				await proceedWithModpackCreation(projectId, versionId, name, iconUrl)
+				await proceedWithModpackCreation(
+					projectId,
+					versionId,
+					name,
+					iconUrl,
+					config.minecraftDirectory.value,
+				)
 				return
 			}
 
@@ -237,8 +240,9 @@ export function setupCreationModal(
 				// (not via onImportFileReceived, which has its own install path).
 				const splitPath = config.modpackFilePath.value.split(/[\\/]/)
 				const fileName = splitPath ? splitPath[splitPath.length - 1] : config.modpackFilePath.value
-				await installModpackFromPath(config.modpackFilePath.value, fileName)
-				trackEvent('InstanceCreate', { source: 'CreationModalModpackFile' })
+				if (await installModpackFromPath(config.modpackFilePath.value, fileName)) {
+					trackEvent('InstanceCreate', { source: 'CreationModalModpackFile' })
+				}
 				return
 			}
 
@@ -251,21 +255,6 @@ export function setupCreationModal(
 				: (config.selectedLoaderVersion.value ?? config.loaderVersionType.value)
 			const iconPath = config.instanceIconPath.value ?? null
 			const name = config.instanceName.value.trim() || config.autoInstanceName.value
-			// Game directory: `gameDirOverride` holds the picked `.minecraft`
-			// root. Builtin keeps the managed folder (null); external resolves to
-			// `<root>/versions/<name>` when version-isolated, or the `.minecraft`
-			// root itself when not.
-			const mode = config.gameDirOverrideMode.value
-			const gameRoot = config.gameDirOverride.value ?? null
-			const gameDirOverride =
-				mode === 'builtin'
-					? null
-					: gameRoot
-						? mode === 'isolated'
-							? await join(gameRoot, 'versions', name)
-							: gameRoot
-						: null
-
 			await install_create_instance({
 				name,
 				gameVersion: config.selectedGameVersion.value!,
@@ -278,7 +267,7 @@ export function setupCreationModal(
 					role: 'adjunct',
 				})),
 				iconPath,
-				gameDirOverride,
+				minecraftDirectory: config.minecraftDirectory.value,
 			}).catch(handleError)
 
 			trackEvent('InstanceCreate', {
@@ -295,44 +284,6 @@ export function setupCreationModal(
 		name: string
 		iconUrl?: string
 	} | null>(null)
-
-	async function doInstallModpackFile(
-		location: CreatePackLocation,
-		options: { autoCloseMs?: number | null; existingNotify?: { id: number } } = {},
-	) {
-		const existingNotify = options.existingNotify
-		const installingNotify =
-			existingNotify ??
-			notificationManager.addNotification({
-				title: formatMessage(modpackMessages.installing),
-				type: 'info',
-				autoCloseMs: options.autoCloseMs ?? 1000 * 10,
-			})
-
-		const job = await install_create_modpack_instance(location).catch((e) => {
-			notificationManager.removeNotification(installingNotify.id)
-			handleError(e)
-			return null
-		})
-		if (!job) return
-
-		// Single-use listener that auto-cleans up when the job reaches a terminal state
-		const unlisten = await install_job_listener((updatedJob: InstallJobSnapshot) => {
-			if (updatedJob.job_id !== job.job_id) return
-
-			if (updatedJob.status === 'succeeded') {
-				notificationManager.removeNotification(installingNotify.id)
-				notificationManager.addNotification({
-					title: formatMessage(modpackMessages.installed),
-					type: 'success',
-				})
-				unlisten()
-			} else if (['failed', 'canceled', 'interrupted'].includes(updatedJob.status)) {
-				notificationManager.removeNotification(installingNotify.id)
-				unlisten()
-			}
-		})
-	}
 
 	async function handleModpackDuplicateCreateAnyway() {
 		if (!pendingModpackCreation.value) return
@@ -376,60 +327,47 @@ export function setupCreationModal(
 
 	let _currentFlowCtx: CreationFlowContextValue | null = null
 
-	/** Install a modpack file with continuous feedback notifications. */
 	async function installModpackFromPath(
 		filePath: string,
 		fileName: string,
-		options: { persistUntilDone?: boolean } = {},
-	) {
-		const persistUntilDone = options.persistUntilDone === true
-		const currentNotify = notificationManager.addNotification({
+		options: {
+			persistUntilDone?: boolean
+			chooseDirectory?: boolean
+			previewMrpack?: boolean
+		} = {},
+	): Promise<boolean> {
+		const location: CreatePackLocation = { type: 'fromFile', path: filePath }
+		const needsPreview = options.previewMrpack || !fileName.toLowerCase().endsWith('.mrpack')
+		const preview = needsPreview ? await install_get_modpack_preview(location) : null
+		const minecraftDirectory = await modpackInstallDirectoryModal.value?.selectDirectory({
+			name: fileName,
+			unknownFile: preview?.unknownFile,
+			chooseDirectory: options.chooseDirectory,
+		})
+		if (minecraftDirectory === undefined) return false
+
+		const installing = notificationManager.addNotification({
 			title: formatMessage(modpackMessages.installingFile, { name: fileName }),
 			type: 'info',
-			autoCloseMs: persistUntilDone ? null : 1000 * 10,
+			autoCloseMs: options.persistUntilDone ? null : 1000 * 10,
 		})
-
-		const location: CreatePackLocation = { type: 'fromFile', path: filePath }
-
-		try {
-			const isMrpack = fileName?.toLowerCase().endsWith('.mrpack')
-
-			if (!isMrpack) {
-				// .zip needs preview to determine manifest
-				const preview = await install_get_modpack_preview(location).catch((e) => {
-					notificationManager.removeNotification(currentNotify.id)
-					handleError(e)
-					return null
+		const job = await install_create_modpack_instance(location, null, minecraftDirectory).catch(
+			(error) => {
+				notificationManager.removeNotification(installing.id)
+				throw error
+			},
+		)
+		void wait_for_install_job(job.job_id).then(
+			() => {
+				notificationManager.removeNotification(installing.id)
+				notificationManager.addNotification({
+					title: formatMessage(modpackMessages.installed),
+					type: 'success',
 				})
-				if (!preview) return
-
-				if (preview.unknownFile) {
-					notificationManager.removeNotification(currentNotify.id)
-					unknownPackWarningModal.value?.show(async () => {
-						if (persistUntilDone) {
-							const installingNotify = notificationManager.addNotification({
-								title: formatMessage(modpackMessages.installing),
-								type: 'info',
-								autoCloseMs: null,
-							})
-							await doInstallModpackFile(location, { existingNotify: installingNotify })
-						} else {
-							await doInstallModpackFile(location)
-						}
-					}, fileName)
-					return
-				}
-			}
-
-			if (persistUntilDone) {
-				await doInstallModpackFile(location, { existingNotify: currentNotify })
-			} else {
-				await doInstallModpackFile(location)
-			}
-		} catch (e) {
-			notificationManager.removeNotification(currentNotify?.id)
-			handleError(e as Error)
-		}
+			},
+			() => notificationManager.removeNotification(installing.id),
+		)
+		return true
 	}
 
 	provide('setCreationFlowCtx', (ctx: CreationFlowContextValue) => {
@@ -438,7 +376,7 @@ export function setupCreationModal(
 
 	return {
 		installationModal,
-		unknownPackWarningModal,
+		modpackInstallDirectoryModal,
 		fetchExistingInstanceNames,
 		handleCreate,
 		handleBrowseModpacks,

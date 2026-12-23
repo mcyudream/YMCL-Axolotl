@@ -5,10 +5,11 @@ use crate::api::pack::import::ImportLauncherType;
 use crate::api::pack::install_from::{CreatePackInstance, CreatePackLocation};
 use crate::state::{
     ContentDependencyEdge, ContentEntry, ContentProvider, ContentProviderRef,
-    ContentUpdateCheck, InstanceFile, InstanceInstallStage, InstanceLink,
-    InstanceMetadata, InstanceUpgradeAction, InstanceUpgradeEnvironment,
-    InstanceUpgradeIssue, InstanceUpgradeIssueCode, InstanceUpgradeItem,
-    InstanceUpgradeSolution, InstanceUpgradeSourceFile, ModLoader, PackMember,
+    ContentUpdateCheck, ExternalMinecraftRoot, InstanceFile,
+    InstanceInstallStage, InstanceLink, InstanceMetadata,
+    InstanceUpgradeAction, InstanceUpgradeEnvironment, InstanceUpgradeIssue,
+    InstanceUpgradeIssueCode, InstanceUpgradeItem, InstanceUpgradeSolution,
+    InstanceUpgradeSourceFile, ModLoader, PackMember,
 };
 use chrono::{DateTime, Utc};
 use modrinth_content_management::{ContentType, ResolutionPreferences};
@@ -251,6 +252,7 @@ mod tests {
             icon_path: None,
             link: InstanceLink::Unmanaged,
             game_dir_override: None,
+            minecraft_directory: None,
         })
     }
 
@@ -546,6 +548,7 @@ mod tests {
                     path: PathBuf::from("test.mrpack"),
                 },
                 post_install_edit: None,
+                minecraft_directory: None,
             });
         job.missing_content = Some(MissingModpackContentState::default());
         job.set_progress(
@@ -599,6 +602,7 @@ mod tests {
                     path: PathBuf::from("test.mrpack"),
                 },
                 post_install_edit: None,
+                minecraft_directory: None,
             });
         let path = "mods/missing.jar".to_string();
         job.missing_content = Some(MissingModpackContentState::default());
@@ -936,6 +940,7 @@ mod tests {
                 version_id: "456".to_string(),
             },
             game_dir_override: None,
+            minecraft_directory: None,
         });
 
         assert_eq!(job.provider(), InstallJobProvider::CurseForge);
@@ -1444,11 +1449,15 @@ pub enum InstallRequest {
         link: InstanceLink,
         #[serde(default)]
         game_dir_override: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minecraft_directory: Option<ExternalMinecraftRoot>,
     },
     CreateModpackInstance {
         location: CreatePackLocation,
         #[serde(default)]
         post_install_edit: Option<InstallPostInstallEdit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minecraft_directory: Option<ExternalMinecraftRoot>,
     },
     ImportInstance {
         launcher_type: ImportLauncherType,

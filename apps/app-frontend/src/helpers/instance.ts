@@ -8,6 +8,7 @@ import {
 	clearPinnedContentViewPreferences,
 	type ContentItem,
 	type ContentOwner,
+	type ExternalMinecraftRoot,
 } from '@modrinth/ui'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 
@@ -80,13 +81,6 @@ export interface DirectLinkSyncReport {
 	removed: number
 	missing: number
 	errors: string[]
-}
-
-export type ExternalMinecraftRootMode = 'isolated' | 'shared'
-
-export interface ExternalMinecraftRoot {
-	path: string
-	mode: ExternalMinecraftRootMode
 }
 
 export async function sync_direct_links(

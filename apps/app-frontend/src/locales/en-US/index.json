@@ -1664,9 +1664,6 @@
 	"app.drop.modpack-installed-success": {
 		"message": "Modpack installed successfully"
 	},
-	"app.drop.modpack-installing": {
-		"message": "Installing modpack..."
-	},
 	"app.drop.nested-unpack-button": {
 		"message": "Continue analysis"
 	},
@@ -5757,7 +5754,7 @@
 		"message": "This version is already installed"
 	},
 	"app.modpack-install.already-installed-description": {
-		"message": "Creating another instance will not change these existing instances: {names}"
+		"message": "Existing instances with this version: {names}"
 	},
 	"app.modpack-install.folder-name": {
 		"message": "Instance folder: {name}"
@@ -6202,6 +6199,12 @@
 	},
 	"app.onboarding.creation-confirm.title": {
 		"message": "One last look"
+	},
+	"app.onboarding.creation-game-directory.description": {
+		"message": "Use the default directory or choose another for this instance. Set the default in Settings → Storage & Backups."
+	},
+	"app.onboarding.creation-game-directory.title": {
+		"message": "Choose where the game files go"
 	},
 	"app.onboarding.creation-loader.description": {
 		"message": "Vanilla, Fabric, Forge, NeoForge, and friends. Pick what your content needs."
@@ -7744,6 +7747,12 @@
 	},
 	"app.settings.resources.database-backups-description": {
 		"message": "Backups of important app data are stored here in case you need to recover them later."
+	},
+	"app.settings.resources.default-minecraft-directory": {
+		"message": "Default Minecraft directory"
+	},
+	"app.settings.resources.default-minecraft-directory-description": {
+		"message": "Preselected when creating an instance or installing a modpack. You can choose a different directory for each installation."
 	},
 	"app.settings.resources.download-engine": {
 		"message": "Download engine"

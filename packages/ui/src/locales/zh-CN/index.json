@@ -1127,6 +1127,12 @@
 	"creation-flow.button.setup-server": {
 		"defaultMessage": "初始化服务器"
 	},
+	"creation-flow.game-dir.isolated-only-note": {
+		"defaultMessage": "同步整合包需使用启动器目录或开启版本隔离的 .minecraft 目录。"
+	},
+	"creation-flow.game-dir.shared-note": {
+		"defaultMessage": "使用同一共享目录的实例会共用模组、配置和存档。"
+	},
 	"creation-flow.modal.custom-setup.adjunct.checking-compatibility": {
 		"defaultMessage": "正在检查兼容性……"
 	},

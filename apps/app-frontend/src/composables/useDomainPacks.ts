@@ -1,4 +1,9 @@
-import { defineMessages, injectNotificationManager, useVIntl } from '@modrinth/ui'
+import {
+	defineMessages,
+	type ExternalMinecraftRoot,
+	injectNotificationManager,
+	useVIntl,
+} from '@modrinth/ui'
 import { invoke } from '@tauri-apps/api/core'
 import { computed, onMounted, ref, watch } from 'vue'
 
@@ -11,6 +16,7 @@ import {
 	wait_for_install_job,
 } from '@/helpers/install'
 import { list } from '@/helpers/instance'
+import { getDefaultMinecraftDirectory } from '@/helpers/minecraft-directories'
 import {
 	PERSONAL_DOMAIN_ID,
 	ymcl,
@@ -58,6 +64,7 @@ export interface DomainPackOperationOptions {
 	notify?: boolean
 	instanceId?: string
 	selectedFeatures?: string[]
+	selectMinecraftDirectory?: (name: string) => Promise<ExternalMinecraftRoot | null | undefined>
 	onProgress?: (progress: DomainPackOperationProgress) => void
 }
 
@@ -360,6 +367,18 @@ export function useDomainPacks() {
 		const domainId = ymclStore.activeDomainId
 		const userId = ymclStore.session?.session.user_id
 		const pendingKey = JSON.stringify([domainId, userId, pack.serverId, pack.packId])
+		const name = pack.serverName || pack.packId
+		const directory = pendingDownloads.has(pendingKey)
+			? null
+			: options.selectMinecraftDirectory
+				? await options.selectMinecraftDirectory(name)
+				: getDefaultMinecraftDirectory()
+		if (
+			directory === undefined ||
+			ymclStore.activeDomainId !== domainId ||
+			ymclStore.session?.session.user_id !== userId
+		)
+			return
 		const handle = operations.begin(
 			{ domainId, userId: userId ?? null, serverId: pack.serverId },
 			{ stage: 'downloading', packId: pack.packId },
@@ -380,7 +399,6 @@ export function useDomainPacks() {
 		}
 		downloadingServer.value = pack.serverId
 		try {
-			const name = pack.serverName || pack.packId
 			// WF-4 首装走 mrpack：归档自带 dependencies，游戏版本/加载器由内置
 			// 导入器物化，不再需要面板上的 requiredVersion。目标版本没有完整
 			// 包（纯增量版本）时后端回退为 parent 链上的基线 mrpack。
@@ -393,6 +411,7 @@ export function useDomainPacks() {
 				const job = await install_create_modpack_instance(
 					{ type: 'fromFile', path: archive.path },
 					{ name },
+					directory?.mode === 'isolated' ? directory : null,
 				)
 				pending = { archive, selected, jobId: job.job_id }
 				pendingDownloads.set(pendingKey, pending)

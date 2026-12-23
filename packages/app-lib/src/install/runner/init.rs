@@ -1,4 +1,5 @@
 use super::*;
+use crate::state::CreateInstance;
 
 pub(super) async fn prepare_initial_instance(
     job_state: &mut InstallJobState,
@@ -14,6 +15,7 @@ pub(super) async fn prepare_initial_instance(
             icon_path,
             link,
             game_dir_override,
+            minecraft_directory,
         } => {
             if let InstanceLink::CurseForgeModpack {
                 project_id,
@@ -47,6 +49,7 @@ pub(super) async fn prepare_initial_instance(
                     icon_path: icon_path.clone(),
                     link: link.clone(),
                     game_dir_override: game_dir_override.clone(),
+                    minecraft_directory: minecraft_directory.clone(),
                 };
             }
             adjunct::resolve_required_adjuncts(
@@ -65,18 +68,22 @@ pub(super) async fn prepare_initial_instance(
                 icon_path: icon_path.clone(),
                 link: link.clone(),
                 game_dir_override: game_dir_override.clone(),
+                minecraft_directory: minecraft_directory.clone(),
             };
-            let metadata = crate::api::instance::create(
-                name,
-                game_version,
-                loader,
-                loader_version,
-                icon_path,
-                link,
-                None,
-                game_dir_override,
-            )
-            .await?;
+            let metadata =
+                crate::api::instance::create_from_input(CreateInstance {
+                    name,
+                    path: None,
+                    game_version,
+                    loader,
+                    loader_version,
+                    icon_path,
+                    link,
+                    symlink_target: None,
+                    game_dir_override,
+                    minecraft_directory,
+                })
+                .await?;
             if !adjuncts.is_empty() {
                 let mut components = metadata.loader_components.clone();
                 for adjunct in &mut adjuncts {
@@ -102,6 +109,7 @@ pub(super) async fn prepare_initial_instance(
         InstallRequest::CreateModpackInstance {
             location,
             post_install_edit,
+            minecraft_directory,
         } => {
             let preview = get_instance_from_pack(location).await?;
             let name = post_install_edit
@@ -124,17 +132,20 @@ pub(super) async fn prepare_initial_instance(
                 .and_then(|edit| edit.link.clone())
                 .or_else(|| preview.link.clone())
                 .unwrap_or(InstanceLink::Unmanaged);
-            let metadata = crate::api::instance::create(
-                name,
-                preview.game_version,
-                preview.modloader,
-                preview.loader_version,
-                icon_path,
-                link,
-                None,
-                None,
-            )
-            .await?;
+            let metadata =
+                crate::api::instance::create_from_input(CreateInstance {
+                    name,
+                    path: None,
+                    game_version: preview.game_version,
+                    loader: preview.modloader,
+                    loader_version: preview.loader_version,
+                    icon_path,
+                    link,
+                    symlink_target: None,
+                    game_dir_override: None,
+                    minecraft_directory,
+                })
+                .await?;
             set_display(
                 job_state,
                 metadata.instance.name,

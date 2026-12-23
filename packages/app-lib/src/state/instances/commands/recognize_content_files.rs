@@ -207,6 +207,7 @@ mod tests {
                 icon_path: None,
                 symlink_target: None,
                 game_dir_override: None,
+                minecraft_directory: None,
                 link: InstanceLink::ImportedModpack {
                     project_id: None,
                     version_id: None,

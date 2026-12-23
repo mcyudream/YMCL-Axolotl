@@ -2,7 +2,7 @@ use crate::api::Result;
 use crate::api::instance::InstanceLink;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use theseus::data::ModLoader;
+use theseus::data::{ExternalMinecraftRoot, ModLoader};
 use theseus::install::{
     ImportPlanRequest, InstallJobSnapshot, InstallModpackPreview,
     InstallPostInstallEdit,
@@ -61,6 +61,7 @@ pub struct InstallCreateInstanceRequest {
     pub link: Option<InstanceLink>,
     #[serde(default)]
     pub game_dir_override: Option<String>,
+    pub minecraft_directory: Option<ExternalMinecraftRoot>,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +110,7 @@ pub async fn install_create_instance(
             None => theseus::data::InstanceLink::Unmanaged,
         },
         request.game_dir_override,
+        request.minecraft_directory,
     )
     .await?)
 }
@@ -117,10 +119,12 @@ pub async fn install_create_instance(
 pub async fn install_create_modpack_instance(
     location: CreatePackLocation,
     post_install_edit: Option<InstallPostInstallEditRequest>,
+    minecraft_directory: Option<ExternalMinecraftRoot>,
 ) -> Result<InstallJobSnapshot> {
     Ok(theseus::install::create_modpack_instance(
         location,
         post_install_edit.map(|edit| edit.into_core()).transpose()?,
+        minecraft_directory,
     )
     .await?)
 }

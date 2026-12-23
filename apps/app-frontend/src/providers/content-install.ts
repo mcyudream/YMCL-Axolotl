@@ -1,5 +1,10 @@
 import type { Labrinth } from '@modrinth/api-client'
-import type { ContentInstallInstance, ContentInstallProjectInfo, ContentItem } from '@modrinth/ui'
+import type {
+	ContentInstallInstance,
+	ContentInstallProjectInfo,
+	ContentItem,
+	ExternalMinecraftRoot,
+} from '@modrinth/ui'
 import {
 	createContext,
 	defineMessage,
@@ -477,7 +482,11 @@ export interface ContentInstallContext {
 		ref: InstanceType<typeof ContentInstallPreviewModal> | null,
 	) => void
 	setModpackInstallModal: (ref: ModpackInstallModalRef) => void
-	handleModpackInstall: (versionId: string, name: string) => Promise<void>
+	handleModpackInstall: (
+		versionId: string,
+		name: string,
+		minecraftDirectory: ExternalMinecraftRoot | null,
+	) => Promise<void>
 	handleModpackInstallCancel: () => void
 	setCurseForgeManualDownloadsModal: (ref: CurseForgeManualDownloadsModalRef) => void
 	showCurseForgeManualDownloads: (instanceId: string, items: CurseForgeManualDownloadItem[]) => void
@@ -833,6 +842,7 @@ export function createContentInstall(opts: {
 		gameVersion: string,
 		loader: InstanceLoader,
 		name: string,
+		minecraftDirectory: ExternalMinecraftRoot | null,
 		source: string,
 		callback: ContentInstallCallback,
 		createInstanceCallback: (instanceId: string) => void,
@@ -851,6 +861,7 @@ export function createContentInstall(opts: {
 			loaderVersion: 'latest',
 			iconPath: project.icon_url ?? null,
 			link: curseForgeLink,
+			minecraftDirectory,
 		})
 		const createdInstanceId = installJobInstanceId(job)
 		debugState('createAndInstallCurseForgeModpack', {
@@ -2652,7 +2663,11 @@ export function createContentInstall(opts: {
 			curseForgeManualDownloadsModalRef?.show({ items, instanceId })
 		},
 		handleCurseForgeManualDownloadsImported,
-		async handleModpackInstall(versionId: string, name: string) {
+		async handleModpackInstall(
+			versionId: string,
+			name: string,
+			minecraftDirectory: ExternalMinecraftRoot | null,
+		) {
 			if (!pendingModpackInstall) return
 			const { project, source, callback, createInstanceCallback, provider } = pendingModpackInstall
 			pendingModpackInstall = null
@@ -2679,6 +2694,7 @@ export function createContentInstall(opts: {
 					gameVersion,
 					loader,
 					name,
+					minecraftDirectory,
 					source,
 					callback,
 					createInstanceCallback,
@@ -2697,6 +2713,7 @@ export function createContentInstall(opts: {
 					icon_url: project.icon_url,
 				},
 				{ name },
+				minecraftDirectory,
 			).catch((error) => {
 				callback()
 				throw error

@@ -63,7 +63,7 @@ pub(crate) async fn create_direct_link_instance(
     // Reserves a unique relative path for the instance record only; no
     // profile directory is ever created for directly associated instances.
     let (path, _full_path) =
-        super::create_instance::resolve_instance_path(&name, None, state)
+        super::create_instance::resolve_instance_path(&name, None, None, state)
             .await?;
 
     let now = Utc::now();

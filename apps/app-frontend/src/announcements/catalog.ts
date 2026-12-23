@@ -28,6 +28,32 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-2.3.2',
+		version: '2.3.2',
+		publishedAt: '2026-12-23',
+		title: {
+			'en-US': 'YMCL 2.3.2',
+			'zh-CN': 'YMCL 2.3.2',
+		},
+		changes: {
+			added: [
+				{
+					'en-US':
+						'Set a default Minecraft directory for new instances in Settings → Storage & Backups.',
+					'zh-CN': '可在「设置 → 存储与备份」为新实例设置默认 Minecraft 目录。',
+				},
+			],
+			fixed: [
+				{
+					'en-US':
+						'Choose a configured .minecraft directory when installing a modpack without changing the default.',
+					'zh-CN':
+						'修复新装整合包时无法选择已配置的 .minecraft 目录的问题，单次选择不影响默认设置。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-2.3.1',
 		version: '2.3.1',
 		publishedAt: '2026-11-23',

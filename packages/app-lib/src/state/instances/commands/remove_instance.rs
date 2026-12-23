@@ -2,7 +2,7 @@ use crate::state::State;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::instances::config_sync;
 use crate::util::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(crate) async fn remove_instance(
     instance_id: &str,
@@ -80,7 +80,7 @@ async fn remove_instance_files_and_state(
         .game_dir_override
         .as_deref()
         .map(PathBuf::from)
-        .filter(|path| is_version_isolated_game_dir(path))
+        .filter(|path| crate::launcher::is_version_isolated_game_dir(path))
     {
         // New instances created against a configured `.minecraft` root use
         // a private `versions/<name>` directory. Remove that external
@@ -109,11 +109,4 @@ async fn remove_instance_files_and_state(
     }
 
     Ok(())
-}
-
-fn is_version_isolated_game_dir(path: &Path) -> bool {
-    path.parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        == Some("versions")
 }

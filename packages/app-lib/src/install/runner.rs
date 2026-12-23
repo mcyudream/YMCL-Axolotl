@@ -24,10 +24,10 @@ use crate::api::pack::install_mrpack::{
 use crate::event::InstancePayloadType;
 use crate::event::emit::emit_instance;
 use crate::state::{
-    ContentProvider, ContentProviderRef, InstanceInstallStage, InstanceLink,
-    InstanceUpgradeAction, InstanceUpgradeDependencyChangeKind,
-    LoaderComponent, LoaderComponentKind, LoaderComponentRole, ModLoader,
-    State,
+    ContentProvider, ContentProviderRef, ExternalMinecraftRoot,
+    InstanceInstallStage, InstanceLink, InstanceUpgradeAction,
+    InstanceUpgradeDependencyChangeKind, LoaderComponent, LoaderComponentKind,
+    LoaderComponentRole, ModLoader, State,
 };
 use crate::util::fetch::DownloadReason;
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -79,10 +79,12 @@ pub async fn create_instance(
         icon_path,
         link,
         None,
+        None,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn create_instance_with_adjuncts(
     name: String,
     game_version: String,
@@ -92,6 +94,7 @@ pub async fn create_instance_with_adjuncts(
     icon_path: Option<String>,
     link: InstanceLink,
     game_dir_override: Option<String>,
+    minecraft_directory: Option<ExternalMinecraftRoot>,
 ) -> crate::Result<InstallJobSnapshot> {
     start(InstallRequest::CreateInstance {
         name,
@@ -102,6 +105,7 @@ pub async fn create_instance_with_adjuncts(
         icon_path,
         link,
         game_dir_override,
+        minecraft_directory,
     })
     .await
 }
@@ -109,10 +113,12 @@ pub async fn create_instance_with_adjuncts(
 pub async fn create_modpack_instance(
     location: CreatePackLocation,
     post_install_edit: Option<InstallPostInstallEdit>,
+    minecraft_directory: Option<ExternalMinecraftRoot>,
 ) -> crate::Result<InstallJobSnapshot> {
     start(InstallRequest::CreateModpackInstance {
         location,
         post_install_edit,
+        minecraft_directory,
     })
     .await
 }

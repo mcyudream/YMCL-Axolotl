@@ -11,14 +11,16 @@ import {
 import {
 	ButtonStyled,
 	defineMessages,
+	type ExternalMinecraftRoot,
 	NewModal,
 	ProgressBar,
 	useFormatBytes,
 	useVIntl,
 } from '@modrinth/ui'
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
+import ModpackInstallDirectoryModal from '@/components/ui/install_flow/ModpackInstallDirectoryModal.vue'
 import {
 	type DomainPackOperationScope,
 	useDomainPackOperations,
@@ -53,6 +55,8 @@ const store = useYmclStore()
 const manager = injectDownloadManager()
 const { formatMessage } = useVIntl()
 const formatBytes = useFormatBytes()
+const directoryModal =
+	useTemplateRef<InstanceType<typeof ModpackInstallDirectoryModal>>('directoryModal')
 const { servers, loading, loadError, refresh, download, update } = useDomainServers()
 const operations = useDomainPackOperations()
 const session = useDomainHomeSession()
@@ -415,9 +419,16 @@ function packEntry(enhanced = false): DomainPackEntry | null {
 	}
 }
 
-async function installVanilla(name: string, gameVersion: string, scope: DomainPackOperationScope) {
+async function installVanilla(
+	name: string,
+	gameVersion: string,
+	scope: DomainPackOperationScope,
+	selectMinecraftDirectory: () => Promise<ExternalMinecraftRoot | null | undefined>,
+) {
 	const previous = operations.operationFor(scope)
 	const previousJobId = previous?.progress.packId === '' ? previous.progress.jobId : undefined
+	const minecraftDirectory = previousJobId ? null : await selectMinecraftDirectory()
+	if (minecraftDirectory === undefined) return null
 	const handle = operations.begin(scope, { stage: 'installing', packId: '' })
 	if (!handle) return null
 	try {
@@ -432,6 +443,7 @@ async function installVanilla(name: string, gameVersion: string, scope: DomainPa
 				loaderVersion: null,
 				adjuncts: [],
 				iconPath: null,
+				minecraftDirectory,
 			})
 		operations.advance(handle, { stage: 'installing', packId: '', jobId: job.job_id })
 		const finished = await wait_for_install_job(job.job_id)
@@ -482,7 +494,16 @@ async function execute() {
 			if (!joinPreview.value.has_pack && localChoice.value === 'vanilla') {
 				const gameVersion = joinPreview.value.required_version
 				if (!gameVersion) throw new Error(formatMessage(messages.choose))
-				const createdId = await installVanilla(server.value.name, gameVersion, operationScope.value)
+				const name = server.value.name
+				const createdId = await installVanilla(
+					name,
+					gameVersion,
+					operationScope.value,
+					async () => {
+						const directory = await directoryModal.value?.selectDirectory({ name })
+						return sameContext() ? directory : undefined
+					},
+				)
 				requireContext()
 				if (!createdId) return
 				localChoice.value = `instance:${createdId}`
@@ -505,9 +526,18 @@ async function execute() {
 				}
 				const result = installed.value
 					? await update(entry, options)
-					: await download(entry, options)
+					: await download(entry, {
+							...options,
+							selectMinecraftDirectory: async (name) => {
+								const directory = await directoryModal.value?.selectDirectory({
+									name,
+									isolatedOnly: true,
+								})
+								return sameContext() ? directory : undefined
+							},
+						})
 				requireContext()
-				if (!result) throw new Error(formatMessage(messages.failed))
+				if (!result) return
 				if (!result.ok) throw new Error(result.error)
 				if (enhanced) localChoice.value = `instance:${result.instanceId}`
 			}
@@ -949,5 +979,6 @@ onUnmounted(() => {
 				class="m-0 whitespace-pre-wrap break-words rounded-xl bg-surface-2 p-4 text-xs leading-relaxed text-secondary [overflow-wrap:anywhere]"
 				>{{ errorDetails.message }}</pre>
 		</NewModal>
+		<ModpackInstallDirectoryModal v-if="!props.preview" ref="directoryModal" />
 	</section>
 </template>

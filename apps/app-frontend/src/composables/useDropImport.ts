@@ -98,8 +98,8 @@ export interface DropImportOptions {
 	installModpackFromPath: (
 		path: string,
 		name: string,
-		options: { persistUntilDone: boolean },
-	) => Promise<void>
+		options: { persistUntilDone: boolean; chooseDirectory?: boolean },
+	) => Promise<boolean>
 	/** Content install provider functions */
 	contentInstall: ContentInstallContext
 	/** File drop handler from providers */
@@ -911,7 +911,10 @@ export function useDropImport(options: DropImportOptions) {
 			}
 
 			clearDropProcessingNotification()
-			await installModpackFromPath(filePath, fileName, { persistUntilDone: true })
+			const started = await installModpackFromPath(filePath, fileName, {
+				persistUntilDone: true,
+			}).catch((error) => notificationManager.handleError(error))
+			if (!started) return
 			trackEvent('InstanceCreate', { source: 'DropConfirmModpack' })
 			await router.push('/library')
 			return
@@ -2145,8 +2148,11 @@ export function useDropImport(options: DropImportOptions) {
 			item.installState = 'processing'
 			console.log(`[BatchDrop] install start type=${item.itemType} name=${item.name}`)
 			try {
-				await installBatchItem(item)
-				if (pendingDropIncompatibility.value) {
+				const started = await installBatchItem(item)
+				if (started === false) {
+					item.installState = 'skipped'
+					skipped++
+				} else if (pendingDropIncompatibility.value) {
 					const installed = await new Promise<boolean>((resolve) => {
 						batchCompatResolve = resolve
 					})
@@ -2193,8 +2199,10 @@ export function useDropImport(options: DropImportOptions) {
 		)
 		switch (item.itemType) {
 			case 'modpack':
-				await installModpackFromPath(item.sourcePath, item.name, { persistUntilDone: false })
-				return
+				return await installModpackFromPath(item.sourcePath, item.name, {
+					persistUntilDone: false,
+					chooseDirectory: false,
+				})
 			case 'instance': {
 				const job = await import_instance(
 					item.launcherType,

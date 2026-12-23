@@ -7,9 +7,10 @@ import {
 	UpdatedIcon,
 } from '@modrinth/assets'
 import { ButtonStyled, defineMessages, useVIntl } from '@modrinth/ui'
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 
+import ModpackInstallDirectoryModal from '@/components/ui/install_flow/ModpackInstallDirectoryModal.vue'
 import type { DomainPackEntry } from '@/composables/useDomainPacks'
 import { useDomainPacks } from '@/composables/useDomainPacks'
 
@@ -21,6 +22,13 @@ import { useDomainPacks } from '@/composables/useDomainPacks'
 
 const { formatMessage } = useVIntl()
 const router = useRouter()
+const directoryModal =
+	useTemplateRef<InstanceType<typeof ModpackInstallDirectoryModal>>('directoryModal')
+
+async function selectMinecraftDirectory(name: string) {
+	return await directoryModal.value?.selectDirectory({ name, isolatedOnly: true })
+}
+
 const {
 	loading,
 	packs,
@@ -212,7 +220,7 @@ function openInstance(pack: DomainPackEntry) {
 							v-if="!installFor(pack)"
 							:disabled="!!downloadingServer"
 							class="flex items-center gap-2"
-							@click="download(pack)"
+							@click="download(pack, { selectMinecraftDirectory })"
 						>
 							<LoaderIcon v-if="downloadingServer === pack.serverId" class="animate-spin" />
 							<DownloadIcon v-else />
@@ -242,5 +250,6 @@ function openInstance(pack: DomainPackEntry) {
 				</div>
 			</div>
 		</div>
+		<ModpackInstallDirectoryModal ref="directoryModal" />
 	</section>
 </template>

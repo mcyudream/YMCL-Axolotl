@@ -12,17 +12,17 @@ pub async fn get_full_path(instance_id: &str) -> crate::Result<PathBuf> {
             crate::ErrorKind::InputError("Unknown instance".to_string())
         })?;
 
-    // Directly associated instances never have a profile directory under
-    // `profiles`; interactive APIs (open folder, worlds, servers, ...) must
-    // operate on the linked `.minecraft` instead.
-    let adapter = InstanceRuntimeAdapter::for_instance(
-        &instance.instance,
-        &state.directories,
-    )?;
-    Ok(io::canonicalize(adapter.game_dir())?)
-
-    // `instance_game_dir` honours a per-instance `game_dir_override` before
-    // falling back to the profile directory.
+    let instance = &instance.instance;
+    // Pack files can be written before the external version manifest exists.
+    // Unlinked instances already have an explicit game directory; only a
+    // direct link needs to resolve its launcher's version isolation rules.
+    let game_dir = if instance.is_direct_linked() {
+        InstanceRuntimeAdapter::for_instance(instance, &state.directories)?
+            .game_dir()
+    } else {
+        state.directories.instance_game_dir(instance)
+    };
+    Ok(io::canonicalize(game_dir)?)
 }
 
 #[tracing::instrument]

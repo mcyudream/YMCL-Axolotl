@@ -13,8 +13,9 @@ pub(crate) use crate::launcher::direct_link::{
     DirectLinkedLaunch, LinkedLauncherDialect, apply_hmcl_settings,
     conservative_launch_facts, external_version_dir_for_game_override,
     extract_linked_natives, hmcl_java_candidates, hmcl_with_global_fallback,
-    merged_to_version_info, normalize_merged_loader_libraries,
-    pcl_available_memory_gb, pcl_ram_profile,
+    is_minecraft_root, is_version_isolated_game_dir, merged_to_version_info,
+    normalize_merged_loader_libraries, pcl_available_memory_gb,
+    pcl_ram_profile,
 };
 use crate::launcher::download::{LocalRuntimeSource, download_log_config};
 use crate::launcher::instance_runtime::InstanceRuntimeAdapter;

@@ -8,12 +8,15 @@ import {
 	Combobox,
 	commonMessages,
 	defineMessages,
+	type ExternalMinecraftRoot,
+	MinecraftDirectorySelect,
 	NewModal,
 	StyledInput,
 	useVIntl,
 } from '@modrinth/ui'
 import { computed, ref } from 'vue'
 
+import { getMinecraftDirectoryPreferences } from '@/helpers/minecraft-directories'
 import { releaseColor } from '@/helpers/utils'
 
 export interface ModpackInstallExistingInstance {
@@ -30,7 +33,7 @@ export interface ModpackInstallModalData {
 }
 
 const emit = defineEmits<{
-	install: [versionId: string, name: string]
+	install: [versionId: string, name: string, minecraftDirectory: ExternalMinecraftRoot | null]
 	cancel: []
 }>()
 
@@ -39,6 +42,12 @@ const modal = ref<InstanceType<typeof NewModal>>()
 const data = ref<ModpackInstallModalData | null>(null)
 const selectedVersionId = ref('')
 const instanceName = ref('')
+const minecraftDirectories = ref<ExternalMinecraftRoot[]>([])
+const minecraftDirectoryPath = ref<string | null>(null)
+const minecraftDirectory = computed(
+	() =>
+		minecraftDirectories.value.find((entry) => entry.path === minecraftDirectoryPath.value) ?? null,
+)
 const submitting = ref(false)
 const submitted = ref(false)
 
@@ -65,7 +74,7 @@ const messages = defineMessages({
 	},
 	installedDescription: {
 		id: 'app.modpack-install.already-installed-description',
-		defaultMessage: 'Creating another instance will not change these existing instances: {names}',
+		defaultMessage: 'Existing instances with this version: {names}',
 	},
 	install: {
 		id: 'app.modpack-install.install',
@@ -129,6 +138,9 @@ function show(nextData: ModpackInstallModalData) {
 		nextData.versions[0]?.id ??
 		''
 	instanceName.value = nextData.project.title
+	const preferences = getMinecraftDirectoryPreferences()
+	minecraftDirectories.value = preferences.directories
+	minecraftDirectoryPath.value = preferences.defaultPath
 	submitting.value = false
 	submitted.value = false
 	modal.value?.show()
@@ -142,7 +154,7 @@ function submit() {
 	if (!canInstall.value) return
 	submitting.value = true
 	submitted.value = true
-	emit('install', selectedVersionId.value, instanceName.value.trim())
+	emit('install', selectedVersionId.value, instanceName.value.trim(), minecraftDirectory.value)
 	modal.value?.hide()
 }
 
@@ -159,6 +171,7 @@ defineExpose({ show, hide })
 		:header="formatMessage(messages.title)"
 		width="min(36rem, calc(95vw - 10rem))"
 		max-width="36rem"
+		scrollable
 		:on-hide="handleHide"
 	>
 		<div v-if="data" class="flex min-w-0 flex-col gap-4">
@@ -208,7 +221,12 @@ defineExpose({ show, hide })
 				/>
 			</label>
 
-			<p v-if="folderName" class="m-0 text-sm text-secondary">
+			<MinecraftDirectorySelect
+				v-model="minecraftDirectoryPath"
+				:directories="minecraftDirectories"
+			/>
+
+			<p v-if="folderName && !minecraftDirectory" class="m-0 text-sm text-secondary">
 				{{
 					formatMessage(hasFolderNameConflict ? messages.folderNameConflict : messages.folderName, {
 						name: folderName,

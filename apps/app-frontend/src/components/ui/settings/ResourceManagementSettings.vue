@@ -5,6 +5,7 @@ import {
 	defineMessages,
 	IconButton,
 	injectNotificationManager,
+	MinecraftDirectorySelect,
 	NewButton,
 	NewModal,
 	Slider,
@@ -24,6 +25,13 @@ import {
 	getMissingContentScannerSettings,
 	setMissingContentScannerSettings,
 } from '@/helpers/downloads-scanner'
+import {
+	getMinecraftDirectoryPreferences,
+	isMinecraftDirectoryPath,
+	normalizeMinecraftDirectories,
+	normalizeMinecraftDirectoryPath,
+	saveMinecraftDirectoryPreferences,
+} from '@/helpers/minecraft-directories'
 import { get, getProxyConfig, set, setProxyConfig, testProxyConfig } from '@/helpers/settings.ts'
 import { showAppDbBackupsFolder } from '@/helpers/utils.js'
 import { useYmclStore } from '@/store/ymcl'
@@ -47,7 +55,12 @@ const themeStore = useTheming()
 const ymclStore = useYmclStore()
 const settings = ref(await get())
 const missingContentScannerSettings = ref(getMissingContentScannerSettings())
-const minecraftDirectories = ref(loadMinecraftDirectories())
+const minecraftDirectoryPreferences = getMinecraftDirectoryPreferences()
+const minecraftDirectories = ref(minecraftDirectoryPreferences.directories)
+const defaultMinecraftDirectory = ref(minecraftDirectoryPreferences.defaultPath)
+const validMinecraftDirectories = computed(() =>
+	normalizeMinecraftDirectories(minecraftDirectories.value),
+)
 const minecraftDirectoryError = ref(null)
 const purgeCacheConfirmModal = ref(null)
 const purgeCacheStatus = ref('idle')
@@ -145,6 +158,15 @@ const messages = defineMessages({
 		id: 'app.settings.resources.minecraft-directories-description',
 		defaultMessage:
 			'Add one or more .minecraft folders for instances that use an external game directory. These folders are kept separate from YMCL data.',
+	},
+	defaultMinecraftDirectory: {
+		id: 'app.settings.resources.default-minecraft-directory',
+		defaultMessage: 'Default Minecraft directory',
+	},
+	defaultMinecraftDirectoryDescription: {
+		id: 'app.settings.resources.default-minecraft-directory-description',
+		defaultMessage:
+			'Preselected when creating an instance or installing a modpack. You can choose a different directory for each installation.',
 	},
 	addMinecraftDirectory: {
 		id: 'app.settings.resources.add-minecraft-directory',
@@ -468,66 +490,6 @@ const messages = defineMessages({
 	},
 })
 
-const MINECRAFT_DIRECTORIES_STORAGE_KEY = 'axolotl-minecraft-directories'
-
-/** @typedef {import('@/helpers/instance').ExternalMinecraftRoot} ExternalMinecraftRoot */
-
-function isMinecraftDirectoryPath(value) {
-	const normalized = value.trim().replace(/[\\/]+$/, '')
-	return normalized.length > 0 && normalized.split(/[\\/]/).at(-1)?.toLowerCase() === '.minecraft'
-}
-
-/** @returns {ExternalMinecraftRoot[]} */
-function loadMinecraftDirectories() {
-	try {
-		const raw = localStorage.getItem(MINECRAFT_DIRECTORIES_STORAGE_KEY)
-		if (!raw) return []
-		const parsed = JSON.parse(raw)
-		if (!Array.isArray(parsed)) return []
-		const directories = parsed.flatMap((value) => {
-			if (typeof value === 'string') return [{ path: value, mode: 'isolated' }]
-			if (value && typeof value === 'object' && typeof value.path === 'string') {
-				return [
-					{
-						path: value.path,
-						mode: value.mode === 'shared' ? 'shared' : 'isolated',
-					},
-				]
-			}
-			return []
-		})
-		return [
-			...new Map(
-				directories
-					.filter((directory) => isMinecraftDirectoryPath(directory.path))
-					.map((directory) => [directory.path.trim(), directory]),
-			).values(),
-		]
-	} catch {
-		return []
-	}
-}
-
-/** @param {ExternalMinecraftRoot[]} values */
-function persistMinecraftDirectories(values) {
-	try {
-		const validValues = [
-			...new Map(
-				values
-					.map((value) => ({
-						path: value.path.trim(),
-						mode: value.mode === 'shared' ? 'shared' : 'isolated',
-					}))
-					.filter((value) => isMinecraftDirectoryPath(value.path))
-					.map((value) => [value.path, value]),
-			).values(),
-		]
-		localStorage.setItem(MINECRAFT_DIRECTORIES_STORAGE_KEY, JSON.stringify(validValues))
-	} catch {
-		// Local storage may be unavailable in an embedded or restricted webview.
-	}
-}
-
 function downloadSourceModel(setting) {
 	return computed({
 		get: () => settings.value[setting],
@@ -668,18 +630,23 @@ watch(
 )
 
 watch(
-	minecraftDirectories,
-	(value) => {
-		persistMinecraftDirectories(value)
-		void syncDirectLinkInstances(true)
+	[validMinecraftDirectories, defaultMinecraftDirectory],
+	([directories, selectedPath], [previousDirectories]) => {
+		const defaultPath = directories.find((entry) => entry.path === selectedPath)?.path ?? null
+		defaultMinecraftDirectory.value = defaultPath
+		try {
+			saveMinecraftDirectoryPreferences({ directories, defaultPath })
+		} catch (error) {
+			handleError(error)
+		}
+		if (directories !== previousDirectories) void syncDirectLinkInstances(true)
 	},
-	{ deep: true },
 )
 
 async function syncDirectLinkInstances(allowEmpty = false) {
-	if (!allowEmpty && minecraftDirectories.value.length === 0) return
+	if (!allowEmpty && validMinecraftDirectories.value.length === 0) return
 	try {
-		await syncConfiguredDirectLinks(minecraftDirectories.value)
+		await syncConfiguredDirectLinks(validMinecraftDirectories.value)
 	} catch (error) {
 		handleError(error)
 	}
@@ -795,7 +762,7 @@ async function addMinecraftDirectory() {
 	})
 	if (typeof directory !== 'string') return
 
-	const normalized = directory.trim().replace(/[\\/]+$/, '')
+	const normalized = normalizeMinecraftDirectoryPath(directory)
 	if (!isMinecraftDirectoryPath(normalized)) {
 		minecraftDirectoryError.value = formatMessage(messages.minecraftDirectoryMustEndWith)
 		return
@@ -915,6 +882,24 @@ function validateMinecraftDirectory(value) {
 							{{ formatMessage(messages.addMinecraftDirectory) }}
 						</button>
 					</div>
+				</template>
+			</SettingsRow>
+			<SettingsRow stacked>
+				<template #label>
+					<span id="settings-target-storage-default-minecraft-directory" tabindex="-1">
+						{{ formatMessage(messages.defaultMinecraftDirectory) }}
+					</span>
+				</template>
+				<template #description>{{
+					formatMessage(messages.defaultMinecraftDirectoryDescription)
+				}}</template>
+				<template #control>
+					<MinecraftDirectorySelect
+						v-model="defaultMinecraftDirectory"
+						:directories="validMinecraftDirectories"
+						:label="formatMessage(messages.defaultMinecraftDirectory)"
+						hide-label
+					/>
 				</template>
 			</SettingsRow>
 			<SettingsRow>

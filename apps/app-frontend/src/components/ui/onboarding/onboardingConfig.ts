@@ -266,6 +266,15 @@ export const onboardingMessages = defineMessages({
 		id: 'app.onboarding.creation-name.description',
 		defaultMessage: 'Pick a name your future self will recognize at a glance.',
 	},
+	creationGameDirectoryTitle: {
+		id: 'app.onboarding.creation-game-directory.title',
+		defaultMessage: 'Choose where the game files go',
+	},
+	creationGameDirectoryDescription: {
+		id: 'app.onboarding.creation-game-directory.description',
+		defaultMessage:
+			'Use the default directory or choose another for this instance. Set the default in Settings → Storage & Backups.',
+	},
 	creationLoaderTitle: {
 		id: 'app.onboarding.creation-loader.title',
 		defaultMessage: 'Choose the engine',
@@ -756,6 +765,12 @@ export const onboardingTours: Record<OnboardingMode, OnboardingStep[]> = {
 			'creation-name',
 			onboardingMessages.creationNameTitle,
 			onboardingMessages.creationNameDescription,
+		),
+		inspect(
+			'creation-game-directory',
+			'creation-game-dir',
+			onboardingMessages.creationGameDirectoryTitle,
+			onboardingMessages.creationGameDirectoryDescription,
 		),
 		inspect(
 			'creation-loader',

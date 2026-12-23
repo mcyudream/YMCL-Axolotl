@@ -1127,6 +1127,12 @@
 	"creation-flow.button.setup-server": {
 		"defaultMessage": "Setup server"
 	},
+	"creation-flow.game-dir.isolated-only-note": {
+		"defaultMessage": "Synced modpacks require a managed or version-isolated directory."
+	},
+	"creation-flow.game-dir.shared-note": {
+		"defaultMessage": "Instances using this shared directory use the same mods, configs, and saves."
+	},
 	"creation-flow.modal.custom-setup.adjunct.checking-compatibility": {
 		"defaultMessage": "Checking compatibility..."
 	},

@@ -1664,9 +1664,6 @@
 	"app.drop.modpack-installed-success": {
 		"message": "整合包安装完成"
 	},
-	"app.drop.modpack-installing": {
-		"message": "正在安装整合包..."
-	},
 	"app.drop.nested-unpack-button": {
 		"message": "继续分析"
 	},
@@ -5759,7 +5756,7 @@
 		"message": "此版本已安装"
 	},
 	"app.modpack-install.already-installed-description": {
-		"message": "创建新实例不会影响以下已有实例：{names}"
+		"message": "已安装此版本的实例：{names}"
 	},
 	"app.modpack-install.folder-name": {
 		"message": "实例文件夹：{name}"
@@ -6204,6 +6201,12 @@
 	},
 	"app.onboarding.creation-confirm.title": {
 		"message": "最后看一眼"
+	},
+	"app.onboarding.creation-game-directory.description": {
+		"message": "可以沿用默认目录，也可以为这个实例选择其他目录。在「设置 → 存储与备份」中可更改默认目录。"
+	},
+	"app.onboarding.creation-game-directory.title": {
+		"message": "选择游戏文件的存放位置"
 	},
 	"app.onboarding.creation-loader.description": {
 		"message": "Vanilla、Fabric、Forge、NeoForge 和它们的朋友们，按内容需要来选。"
@@ -7746,6 +7749,12 @@
 	},
 	"app.settings.resources.database-backups-description": {
 		"message": "重要应用数据的备份存储在此处，以便日后需要时恢复。"
+	},
+	"app.settings.resources.default-minecraft-directory": {
+		"message": "默认 Minecraft 目录"
+	},
+	"app.settings.resources.default-minecraft-directory-description": {
+		"message": "新建实例或安装整合包时预选此目录，也可以为单次安装另选目录。"
 	},
 	"app.settings.resources.download-engine": {
 		"message": "下载引擎"

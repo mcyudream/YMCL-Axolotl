@@ -20,22 +20,26 @@ pub(crate) async fn create(
     symlink_target: Option<String>,
     game_dir_override: Option<String>,
 ) -> crate::Result<InstanceMetadata> {
+    create_from_input(CreateInstance {
+        name,
+        path: None,
+        game_version,
+        loader: modloader,
+        loader_version,
+        icon_path,
+        link,
+        symlink_target,
+        game_dir_override,
+        minecraft_directory: None,
+    })
+    .await
+}
+
+pub(crate) async fn create_from_input(
+    input: CreateInstance,
+) -> crate::Result<InstanceMetadata> {
     let state = State::get().await?;
-    let instance = crate::state::create_instance(
-        CreateInstance {
-            name,
-            path: None,
-            game_version,
-            loader: modloader,
-            loader_version,
-            icon_path,
-            link,
-            symlink_target,
-            game_dir_override,
-        },
-        &state,
-    )
-    .await?;
+    let instance = crate::state::create_instance(input, &state).await?;
 
     let result = async {
         emit_instance(&instance.id, InstancePayloadType::Created).await?;

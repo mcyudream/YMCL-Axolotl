@@ -545,6 +545,15 @@ export const settingsSearchEntries: SettingsSearchEntry[] = [
 		label: message('app.settings.resources.minecraft-directories', 'Minecraft directories'),
 	},
 	{
+		id: 'storage-default-minecraft-directory',
+		categoryId: 'storage-backups',
+		targetId: 'settings-target-storage-default-minecraft-directory',
+		label: message(
+			'app.settings.resources.default-minecraft-directory',
+			'Default Minecraft directory',
+		),
+	},
+	{
 		id: 'storage-cache',
 		categoryId: 'storage-backups',
 		targetId: 'settings-target-storage-cache',

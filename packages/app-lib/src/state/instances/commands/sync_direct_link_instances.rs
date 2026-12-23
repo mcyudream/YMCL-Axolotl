@@ -141,7 +141,12 @@ pub(crate) async fn sync_direct_link_instances(
                         .instance
                         .game_dir_override
                         .as_deref()
-                        .is_some_and(|path| Path::new(path) == folder)
+                        .is_some_and(|path| {
+                            Path::new(path) == folder
+                                || (Path::new(path) == root
+                                    && crate::launcher::external_version_dir_for_game_override(&metadata.instance)
+                                        .is_some_and(|(version_dir, _)| version_dir == folder))
+                        })
             });
 
             if let Some(metadata) = existing_instance {
@@ -379,12 +384,7 @@ fn is_unpromoted_direct_link_candidate(
 
 fn version_isolated_root(path: &str) -> Option<PathBuf> {
     let version_dir = Path::new(path);
-    if version_dir
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        != Some("versions")
-    {
+    if !crate::launcher::is_version_isolated_game_dir(version_dir) {
         return None;
     }
     version_dir.parent()?.parent().map(Path::to_path_buf)

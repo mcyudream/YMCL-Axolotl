@@ -748,6 +748,76 @@ async fn global_state() -> std::sync::Arc<State> {
 
 #[cfg(not(feature = "tauri"))]
 #[tokio::test]
+async fn new_modpack_uses_selected_minecraft_directory_before_version_install()
+{
+    use crate::launcher::{
+        ExternalGameDirMode, external_version_dir_for_game_override,
+    };
+
+    let state = global_state().await;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join(".minecraft");
+    let name = format!("pack {}", Uuid::new_v4());
+    let existing = root.join("versions").join(&name);
+    std::fs::create_dir_all(&existing).unwrap();
+    let marker = existing.join("existing.txt");
+    std::fs::write(&marker, b"existing instance").unwrap();
+
+    for (index, mode) in
+        [ExternalGameDirMode::Isolated, ExternalGameDirMode::Shared]
+            .into_iter()
+            .enumerate()
+    {
+        let mut job =
+            InstallJobState::new(InstallRequest::CreateModpackInstance {
+                location: CreatePackLocation::FromVersionId {
+                    project_id: "project".to_owned(),
+                    version_id: "version".to_owned(),
+                    title: "Pack title".to_owned(),
+                    icon_url: None,
+                },
+                post_install_edit: Some(InstallPostInstallEdit {
+                    name: Some(name.clone()),
+                    ..Default::default()
+                }),
+                minecraft_directory: Some(ExternalMinecraftRoot {
+                    path: root.clone(),
+                    mode,
+                }),
+            });
+        init::prepare_initial_instance(&mut job, &state)
+            .await
+            .unwrap();
+        let instance_id = current_instance_id(&job).unwrap();
+        let metadata = crate::state::get_instance(&instance_id, &state.pool)
+            .await
+            .unwrap()
+            .unwrap();
+        let expected_version = root
+            .join("versions")
+            .join(format!("{name} ({})", index + 1));
+        assert!(expected_version.is_dir());
+        assert_eq!(
+            external_version_dir_for_game_override(&metadata.instance),
+            Some((expected_version.clone(), mode))
+        );
+        let expected_game_dir = if mode == ExternalGameDirMode::Shared {
+            &root
+        } else {
+            &expected_version
+        };
+        assert_eq!(
+            crate::api::instance::get_full_path(&instance_id)
+                .await
+                .unwrap(),
+            crate::util::io::canonicalize(expected_game_dir).unwrap(),
+        );
+    }
+    assert_eq!(std::fs::read(marker).unwrap(), b"existing instance");
+}
+
+#[cfg(not(feature = "tauri"))]
+#[tokio::test]
 async fn direct_link_instances_cannot_be_duplicated() {
     let state = global_state().await;
     let minecraft = tempfile::tempdir().unwrap();

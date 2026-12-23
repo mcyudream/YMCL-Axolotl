@@ -24,6 +24,7 @@ import {
 	type ProjectVersionCompatibility,
 	provideCreationFlowContext,
 } from './creation-flow-context'
+import type { MinecraftDirectoryPreferences } from './minecraft-directory'
 
 const props = withDefaults(
 	defineProps<{
@@ -35,6 +36,7 @@ const props = withDefaults(
 		initialLoader?: string
 		initialGameVersion?: string
 		fetchExistingInstanceNames?: () => Promise<string[]>
+		getMinecraftDirectoryPreferences?: () => MinecraftDirectoryPreferences
 		onBack?: (() => void) | null
 		fade?: 'standard' | 'warning' | 'danger'
 		searchModpacks?: (query: string, limit?: number) => Promise<ModpackSearchResult>
@@ -85,6 +87,7 @@ const ctx = createCreationFlowContext(
 		initialLoader: props.initialLoader,
 		initialGameVersion: props.initialGameVersion,
 		fetchExistingInstanceNames: props.fetchExistingInstanceNames,
+		getMinecraftDirectoryPreferences: props.getMinecraftDirectoryPreferences,
 		onBack: props.onBack ?? undefined,
 		searchModpacks: props.searchModpacks,
 		getProjectVersions: props.getProjectVersions,

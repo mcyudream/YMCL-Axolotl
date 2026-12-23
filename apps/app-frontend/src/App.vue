@@ -83,7 +83,7 @@ import Breadcrumbs from '@/components/ui/Breadcrumbs.vue'
 import ContentInstallPreviewModal from '@/components/ui/ContentInstallPreviewModal.vue'
 import ErrorModal from '@/components/ui/ErrorModal.vue'
 import AddServerToInstanceModal from '@/components/ui/install_flow/AddServerToInstanceModal.vue'
-import UnknownPackWarningModal from '@/components/ui/install_flow/UnknownPackWarningModal.vue'
+import ModpackInstallDirectoryModal from '@/components/ui/install_flow/ModpackInstallDirectoryModal.vue'
 import MinecraftAuthErrorModal from '@/components/ui/minecraft-auth-error-modal/MinecraftAuthErrorModal.vue'
 import MinecraftCrashModal from '@/components/ui/MinecraftCrashModal.vue'
 import AuthGrantFlowWaitModal from '@/components/ui/modal/AuthGrantFlowWaitModal.vue'
@@ -120,9 +120,9 @@ import {
 	java_download_confirmation_listener,
 	warning_listener,
 } from '@/helpers/events.js'
-import { install_create_modpack_instance, install_get_modpack_preview } from '@/helpers/install'
 import { type DirectLinkSyncReport, get as getInstance, run } from '@/helpers/instance'
 import { hasActiveBackupOperations } from '@/helpers/instance-backup'
+import { getMinecraftDirectoryPreferences } from '@/helpers/minecraft-directories'
 import { reconcileMojangAuthSourceAtStartup } from '@/helpers/mojang-auth'
 import { cancelLogin, get as getCreds, login, logout } from '@/helpers/mr_auth.ts'
 import { getNavShortcutEnabled } from '@/helpers/nav-shortcut-state'
@@ -506,7 +506,7 @@ const stateInitialization = initialize_state()
 const {
 	instanceIconPickerModal,
 	installationModal,
-	unknownPackWarningModal,
+	modpackInstallDirectoryModal,
 	fetchExistingInstanceNames,
 	handleCreate,
 	handleBrowseModpacks,
@@ -967,35 +967,8 @@ function handleDirectLinkSyncReport(event: Event) {
 }
 
 function startDirectLinkSync() {
-	const readRoots = () => {
-		try {
-			const parsed = JSON.parse(localStorage.getItem('axolotl-minecraft-directories') ?? '[]')
-			return Array.isArray(parsed)
-				? parsed.flatMap((value) => {
-						if (typeof value === 'string' && value.trim()) {
-							return [{ path: value, mode: 'isolated' as const }]
-						}
-						if (
-							value &&
-							typeof value === 'object' &&
-							typeof value.path === 'string' &&
-							value.path.trim()
-						) {
-							return [
-								{
-									path: value.path,
-									mode: value.mode === 'shared' ? ('shared' as const) : ('isolated' as const),
-								},
-							]
-						}
-						return []
-					})
-				: []
-		} catch {
-			return []
-		}
-	}
-	const sync = () => syncConfiguredDirectLinks(readRoots()).catch(handleError)
+	const sync = () =>
+		syncConfiguredDirectLinks(getMinecraftDirectoryPreferences().directories).catch(handleError)
 	const handleWindowFocus = () => {
 		void sync()
 	}
@@ -2391,22 +2364,12 @@ async function handleCommand(e) {
 	if (e.event === 'RunMRPack') {
 		// RunMRPack should directly install a local modpack file given a path;
 		// non-mrpack archives (CurseForge/MCBBS/HMCL/MultiMC zips) are format-sniffed by the backend
-		if (e.path.endsWith('.mrpack') || e.path.endsWith('.zip')) {
-			const location = { type: 'fromFile', path: e.path }
-			const preview = await install_get_modpack_preview(location).catch(handleError)
-			if (preview?.unknownFile) {
-				const splitPath = e.path.split(/[\\/]/)
-				const fileName = splitPath ? splitPath[splitPath.length - 1] : e.path
-				unknownPackWarningModal.value?.show(
-					() => install_create_modpack_instance(location).then(() => undefined),
-					fileName,
-				)
-			} else {
-				await install_create_modpack_instance(location).catch(handleError)
-			}
-			trackEvent('InstanceCreate', {
-				source: 'CreationModalFileDrop',
-			})
+		if (/\.(mrpack|zip)$/i.test(e.path)) {
+			const fileName = e.path.split(/[\\/]/).at(-1) ?? e.path
+			const started = await installModpackFromPath(e.path, fileName, { previewMrpack: true }).catch(
+				handleError,
+			)
+			if (started) trackEvent('InstanceCreate', { source: 'CreationModalFileDrop' })
 		}
 	} else if (e.event === 'LaunchInstance') {
 		const instance = await getInstance(e.id).catch(() => null)
@@ -2883,6 +2846,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			:available-loaders="[...clientInstallableLoaders]"
 			show-snapshot-toggle
 			:fetch-existing-instance-names="fetchExistingInstanceNames"
+			:get-minecraft-directory-preferences="getMinecraftDirectoryPreferences"
 			:search-modpacks="searchModpacks"
 			:get-project-versions="getProjectVersions"
 			:has-compatible-opti-fabric="hasCompatibleOptiFabric"
@@ -2891,7 +2855,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			@create="handleCreate"
 			@browse-modpacks="handleBrowseModpacks"
 		/>
-		<UnknownPackWarningModal ref="unknownPackWarningModal" />
+		<ModpackInstallDirectoryModal ref="modpackInstallDirectoryModal" />
 		<div
 			class="app-grid-navbar bg-bg-raised flex flex-col p-[0.5rem] pt-0 gap-[0.5rem] w-[--left-bar-width] overflow-hidden"
 		>

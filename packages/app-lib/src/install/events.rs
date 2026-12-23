@@ -1208,6 +1208,7 @@ mod tests {
             icon_path: None,
             link: InstanceLink::Unmanaged,
             game_dir_override: None,
+            minecraft_directory: None,
         });
         job.set_progress(
             InstallPhaseId::DownloadingMinecraft,
@@ -1336,6 +1337,7 @@ mod tests {
             icon_path: None,
             link: InstanceLink::Unmanaged,
             game_dir_override: None,
+            minecraft_directory: None,
         });
 
         let first = InstallProgressReporter::new(job_id, state.clone());
@@ -1356,6 +1358,7 @@ mod tests {
             icon_path: None,
             link: InstanceLink::Unmanaged,
             game_dir_override: None,
+            minecraft_directory: None,
         });
         let first = InstallProgressReporter::new(job_id, state.clone());
         let second = InstallProgressReporter::new(job_id, state);
@@ -1380,6 +1383,7 @@ mod tests {
                 icon_path: None,
                 link: InstanceLink::Unmanaged,
                 game_dir_override: None,
+                minecraft_directory: None,
             }),
         );
         let guard = reporter.state.lock().await;
@@ -1408,6 +1412,7 @@ mod tests {
                 icon_path: None,
                 link: InstanceLink::Unmanaged,
                 game_dir_override: None,
+                minecraft_directory: None,
             }),
         );
         let mib = 1024 * 1024;
@@ -1453,6 +1458,7 @@ mod tests {
                 path: "test.mrpack".into(),
             },
             post_install_edit: None,
+            minecraft_directory: None,
         };
         let stale = InstallProgressReporter::new(
             job_id,
@@ -1510,6 +1516,7 @@ mod tests {
             icon_path: None,
             link: InstanceLink::Unmanaged,
             game_dir_override: None,
+            minecraft_directory: None,
         });
         job.record_event(InstallJobEventKind::ContentDownloadStarted {
             files: 1,
@@ -1915,6 +1922,7 @@ mod tests {
                 version_id: "456".to_string(),
             },
             game_dir_override: None,
+            minecraft_directory: None,
         });
         job.record_event(InstallJobEventKind::ContentFileSkipped {
             path: path.clone(),

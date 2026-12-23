@@ -1,7 +1,9 @@
+import type { ExternalMinecraftRoot } from '@modrinth/ui'
 import { invoke } from '@tauri-apps/api/core'
 
 import { install_job_listener } from './events'
 import type { InstanceUpgradeResult } from './instance-upgrade'
+import { getDefaultMinecraftDirectory } from './minecraft-directories'
 import type { InstanceLink, InstanceLoader, LoaderComponent } from './types'
 
 export interface PackLocationVersionId {
@@ -40,6 +42,7 @@ export interface InstallCreateInstanceRequest {
 	iconPath: string | null
 	link?: InstanceLink | null
 	gameDirOverride?: string | null
+	minecraftDirectory?: ExternalMinecraftRoot | null
 }
 
 export interface InstallPostInstallEdit {
@@ -337,16 +340,25 @@ export async function install_get_modpack_preview(location: CreatePackLocation) 
 }
 
 export async function install_create_instance(request: InstallCreateInstanceRequest) {
-	return await invoke<InstallJobSnapshot>('plugin:install|install_create_instance', { request })
+	// An explicit null selects the launcher's own directory, not the saved default.
+	const minecraftDirectory =
+		request.minecraftDirectory === undefined && !request.gameDirOverride
+			? getDefaultMinecraftDirectory()
+			: request.minecraftDirectory
+	return await invoke<InstallJobSnapshot>('plugin:install|install_create_instance', {
+		request: { ...request, minecraftDirectory },
+	})
 }
 
 export async function install_create_modpack_instance(
 	location: CreatePackLocation,
 	postInstallEdit?: InstallPostInstallEdit | null,
+	minecraftDirectory: ExternalMinecraftRoot | null = getDefaultMinecraftDirectory(),
 ) {
 	return await invoke<InstallJobSnapshot>('plugin:install|install_create_modpack_instance', {
 		location,
 		postInstallEdit,
+		minecraftDirectory,
 	})
 }
 

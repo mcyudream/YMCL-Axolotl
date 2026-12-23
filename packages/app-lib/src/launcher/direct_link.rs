@@ -52,6 +52,19 @@ impl ExternalGameDirMode {
     }
 }
 
+pub(crate) fn is_minecraft_root(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(".minecraft"))
+}
+
+pub(crate) fn is_version_isolated_game_dir(path: &Path) -> bool {
+    !is_minecraft_root(path)
+        && path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name.eq_ignore_ascii_case("versions"))
+}
+
 /// Returns the conventional version-metadata directory for an ordinary
 /// instance created against an external `.minecraft` root. The game working
 /// directory may be either this version directory or the root itself.
@@ -61,25 +74,37 @@ pub(crate) fn external_version_dir_for_game_override(
     let game_dir_override = instance.game_dir_override.as_deref()?;
     let game_dir = PathBuf::from(game_dir_override);
 
-    if game_dir
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case("versions"))
-    {
+    if is_version_isolated_game_dir(&game_dir) {
         return Some((game_dir, ExternalGameDirMode::Isolated));
     }
 
-    game_dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case(".minecraft"))
-        .then(|| {
-            (
-                game_dir.join("versions").join(&instance.name),
-                ExternalGameDirMode::Shared,
+    is_minecraft_root(&game_dir).then(|| {
+        if let Some(version_dir) = instance
+            .linked_version_json_path
+            .as_deref()
+            .and_then(|json| Path::new(json).parent())
+        {
+            return (version_dir.to_path_buf(), ExternalGameDirMode::Shared);
+        }
+        let versions = game_dir.join("versions");
+        let version_dir = versions.join(&instance.path);
+        let mut legacy_components = Path::new(&instance.name).components();
+        // Old shared-directory instances used the display name for the version folder.
+        if !version_dir.is_dir()
+            && matches!(
+                legacy_components.next(),
+                Some(std::path::Component::Normal(_))
             )
-        })
+            && legacy_components.next().is_none()
+            && discover_version_json(&game_dir, &instance.name).is_ok()
+        {
+            return (
+                versions.join(&instance.name),
+                ExternalGameDirMode::Shared,
+            );
+        }
+        (version_dir, ExternalGameDirMode::Shared)
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

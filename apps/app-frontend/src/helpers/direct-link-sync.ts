@@ -1,8 +1,6 @@
-import {
-	type DirectLinkSyncReport,
-	type ExternalMinecraftRoot,
-	sync_direct_links,
-} from './instance'
+import type { ExternalMinecraftRoot } from '@modrinth/ui'
+
+import { type DirectLinkSyncReport, sync_direct_links } from './instance'
 
 export const DIRECT_LINKS_SYNCED_EVENT = 'axolotl-direct-links-synced'
 
