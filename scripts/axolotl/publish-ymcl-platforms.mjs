@@ -12,6 +12,7 @@ export const updatePlatforms = [{ origin: 'https://www.yudream.online', secret: 
 
 const pluginPath = '/api/plugins/ymcl-content'
 const expectedTargets = ['windows-x86_64']
+const uploadTimeoutSeconds = 5 * 60
 const retryableUploadErrors = new Set([7, 18, 28, 35, 52, 55, 56, 92, 'ECONNRESET', 'ETIMEDOUT'])
 const retryableUploadStatuses = new Set([408, 413, 429, 500, 502, 503, 504, 554])
 
@@ -187,7 +188,7 @@ export async function uploadMultipart(url, apiKey, body, file) {
 		'--connect-timeout',
 		'30',
 		'--max-time',
-		'90',
+		String(uploadTimeoutSeconds),
 		'--header',
 		'@-',
 		'--write-out',
@@ -209,7 +210,7 @@ export async function uploadMultipart(url, apiKey, body, file) {
 				const child = execFile(
 					'curl',
 					args,
-					{ timeout: 100_000, maxBuffer: 2 * 1024 * 1024 },
+					{ timeout: (uploadTimeoutSeconds + 10) * 1000, maxBuffer: 2 * 1024 * 1024 },
 					(error, stdout) => (error ? reject(error) : resolve(stdout)),
 				)
 				child.stdin.on('error', () => {})
