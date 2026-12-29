@@ -239,6 +239,14 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 	if (!apiKey?.trim()) throw new Error(`${origin}: missing ${secret}`)
 	const admin = `${pluginPath}/admin/update/releases`
 	const releasePath = `${admin}/${encodeURIComponent(release.version)}`
+	const updaters = release.artifacts.filter((artifact) => artifact.kind === 'updater')
+	const hostedFileUrl = (filename) =>
+		`${origin}${pluginPath}/v1/update/files/${encodeURIComponent(release.version)}/${encodeURIComponent(filename)}`
+	const isHostedUpdater = (artifact) =>
+		artifact.hostedLocally &&
+		artifact.fileKey &&
+		(!artifact.downloadUrl || artifact.downloadUrl === hostedFileUrl(artifact.filename))
+
 	async function request(
 		path,
 		{ method = 'GET', body, file, publicRequest = false, optional = false } = {},
@@ -282,6 +290,36 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 			)
 		}
 	}
+
+	async function uploadArtifact(artifact, id = artifact.filename) {
+		const file = await artifactFile(artifact)
+		const body = new FormData()
+		body.append('file', await openAsBlob(file), artifact.filename)
+		for (const name of ['kind', 'variant', 'platform', 'architecture', 'filename', 'signature']) {
+			if (artifact[name]) body.append(name, artifact[name])
+		}
+		body.append('id', id)
+		body.append('targetPlatforms', (artifact.targetPlatforms ?? []).join(','))
+		let updated
+		try {
+			updated = await request(`${releasePath}/artifacts/upload`, { method: 'POST', body, file })
+		} catch (error) {
+			if (artifact.kind === 'updater' || !canUseVerifiedReleaseUrl(error)) throw error
+			return null
+		}
+		if (
+			!updated.artifacts?.some(
+				(actual) =>
+					matchesArtifact(actual, artifact) &&
+					(artifact.kind === 'updater' ? isHostedUpdater(actual) : actual.hostedLocally),
+			)
+		) {
+			throw new Error(`${origin}: uploaded artifact integrity check failed for ${artifact.filename}`)
+		}
+		console.log(`[${new URL(origin).hostname}] Uploaded ${artifact.filename}`)
+		return updated
+	}
+
 	const existing = await request(releasePath, { optional: true })
 	if (existing?.enabled) {
 		if (
@@ -293,12 +331,16 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 					(actual) =>
 						matchesArtifact(actual, expected) &&
 						(!['portable', 'updater'].includes(expected.kind) ||
-							actual.hostedLocally ||
+							(expected.kind === 'updater' ? isHostedUpdater(actual) : actual.hostedLocally) ||
 							actual.downloadUrl === expected.downloadUrl),
 				),
 			)
 		) {
 			throw new Error(`${origin}: refusing to overwrite an already published version`)
+		}
+		for (const artifact of updaters) {
+			const current = existing.artifacts.find((actual) => matchesArtifact(actual, artifact))
+			if (!isHostedUpdater(current)) await uploadArtifact(artifact, current.id ?? artifact.filename)
 		}
 	} else {
 		const { artifacts: expectedArtifacts, ...metadata } = release
@@ -318,54 +360,48 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 				throw new Error(`${origin}: ${artifact.kind} download URL or metadata mismatch`)
 			return registered
 		}
-		for (const artifact of expectedArtifacts) {
-			const previous = staged.artifacts?.find(
+		const uploadOrder = [
+			...updaters,
+			...expectedArtifacts.filter((artifact) => artifact.kind !== 'updater'),
+		]
+		for (const artifact of uploadOrder) {
+			const updater = artifact.kind === 'updater'
+			const previous = staged.artifacts?.some(
 				(actual) =>
 					matchesArtifact(actual, artifact) &&
-					(actual.hostedLocally || actual.downloadUrl === artifact.downloadUrl),
+					(updater
+						? isHostedUpdater(actual)
+						: actual.hostedLocally || actual.downloadUrl === artifact.downloadUrl),
 			)
 			if (previous) continue
-			if (artifact.kind === 'portable' || useReleaseUrls) {
+			if (!updater && (artifact.kind === 'portable' || useReleaseUrls)) {
 				staged = await registerReleaseUrl(artifact)
 				continue
 			}
-			const file = await artifactFile(artifact)
-			const body = new FormData()
-			body.append('file', await openAsBlob(file), artifact.filename)
-			for (const name of ['kind', 'variant', 'platform', 'architecture', 'filename', 'signature']) {
-				if (artifact[name]) body.append(name, artifact[name])
-			}
-			body.append('id', artifact.filename)
-			body.append('targetPlatforms', (artifact.targetPlatforms ?? []).join(','))
-			try {
-				staged = await request(`${releasePath}/artifacts/upload`, { method: 'POST', body, file })
-			} catch (error) {
-				if (!canUseVerifiedReleaseUrl(error)) throw error
-				console.warn(
-					`[${new URL(origin).hostname}] Using verified GitHub downloads after the upload connection failed`,
-				)
-				useReleaseUrls = true
-				staged = await registerReleaseUrl(artifact)
+			const uploaded = await uploadArtifact(artifact)
+			if (uploaded) {
+				staged = uploaded
 				continue
 			}
-			if (
-				!staged.artifacts?.some(
-					(actual) => matchesArtifact(actual, artifact) && actual.hostedLocally,
-				)
-			) {
-				throw new Error(
-					`${origin}: uploaded artifact integrity check failed for ${artifact.filename}`,
-				)
-			}
-			console.log(`[${new URL(origin).hostname}] Uploaded ${artifact.filename}`)
+			console.warn(
+				`[${new URL(origin).hostname}] Using GitHub installer downloads after the upload failed`,
+			)
+			useReleaseUrls = true
+			staged = await registerReleaseUrl(artifact)
 		}
 		const artifacts = expectedArtifacts.map((expected) => {
 			const actual = staged.artifacts.find((candidate) => matchesArtifact(candidate, expected))
-			if (!actual?.fileKey && actual?.downloadUrl === expected.downloadUrl) return actual
-			if (!actual?.fileKey) throw new Error(`${origin}: artifact is not hosted locally`)
+			if (
+				expected.kind !== 'updater' &&
+				!actual?.fileKey &&
+				actual?.downloadUrl === expected.downloadUrl
+			)
+				return actual
+			if (!actual?.fileKey || (expected.kind === 'updater' && !isHostedUpdater(actual)))
+				throw new Error(`${origin}: artifact is not hosted locally: ${expected.filename}`)
 			return {
 				...actual,
-				downloadUrl: `${origin}${pluginPath}/v1/update/files/${encodeURIComponent(release.version)}/${encodeURIComponent(expected.filename)}`,
+				downloadUrl: hostedFileUrl(expected.filename),
 			}
 		})
 		await request(admin, { method: 'POST', body: { ...metadata, artifacts, enabled: true } })
@@ -375,13 +411,12 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 	})
 	if (manifest.version !== release.version)
 		throw new Error(`${origin}: public manifest version mismatch`)
-	for (const artifact of release.artifacts.filter((artifact) => artifact.kind === 'updater')) {
+	for (const artifact of updaters) {
 		for (const target of artifact.targetPlatforms) {
 			const actual = manifest.platforms?.[target]
-			const expectedUrl = `${origin}${pluginPath}/v1/update/files/${encodeURIComponent(release.version)}/${encodeURIComponent(artifact.filename)}`
 			if (
 				actual?.signature !== artifact.signature ||
-				![expectedUrl, artifact.downloadUrl].includes(actual.url)
+				actual.url !== hostedFileUrl(artifact.filename)
 			) {
 				throw new Error(
 					`${origin}: public updater signature or download URL mismatch for ${target}`,

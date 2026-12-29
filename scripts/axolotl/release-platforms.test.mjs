@@ -46,6 +46,17 @@ const release = {
 	externalUrl: `https://github.com/mcyudream/YMCL-Axolotl/releases/tag/${tag}`,
 	artifacts,
 }
+const installerFilename = `YMCL_${version}_x64_modern-setup.exe`
+const installer = {
+	...artifacts[0],
+	filename: installerFilename,
+	signatureFilename: `${installerFilename}.sig`,
+	kind: 'installer',
+	variant: 'modern',
+	platform: 'windows',
+	targetPlatforms: [],
+	downloadUrl: `https://github.com/mcyudream/YMCL-Axolotl/releases/download/${tag}/${installerFilename}`,
+}
 
 async function withUploadServer(handler, run) {
 	const errors = []
@@ -251,7 +262,11 @@ function platformMock({
 			const platforms = {}
 			for (const artifact of record.artifacts)
 				for (const target of artifact.targetPlatforms) {
-					platforms[target] = { signature: artifact.signature, url: artifact.downloadUrl }
+					const localUrl = `${origin}/api/plugins/ymcl-content/v1/update/files/${version}/${artifact.filename}`
+					platforms[target] = {
+						signature: artifact.signature,
+						url: artifact.downloadUrl ?? (artifact.fileKey ? localUrl : undefined),
+					}
 				}
 			return Response.json({ version, platforms })
 		}
@@ -273,13 +288,23 @@ function platformMock({
 				},
 			]
 		} else if (options.body instanceof FormData) {
-			assert.equal(record.enabled, false)
+			const body = options.body
+			if (record.enabled) {
+				assert.ok(
+					record.artifacts.some(
+						(artifact) =>
+							artifact.kind === 'updater' &&
+							!artifact.hostedLocally &&
+							artifact.id === body.get('id'),
+					),
+				)
+			}
 			if (resetUpload)
 				throw new TypeError('fetch failed', {
 					cause: Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
 				})
-			if (uploadStatus) return Response.json({ message: 'upload failed' }, { status: uploadStatus })
-			const body = options.body
+			const status = uploadStatus?.(body.get('kind'))
+			if (status) return Response.json({ message: 'upload failed' }, { status })
 			assert.deepEqual(Buffer.from(await body.get('file').arrayBuffer()), bytes)
 			const uploaded = Object.fromEntries(
 				['id', 'kind', 'variant', 'platform', 'architecture', 'filename', 'signature'].map(
@@ -338,9 +363,6 @@ test('portable downloads register the versioned GitHub URL without a second larg
 		/portable download URL or metadata mismatch/,
 	)
 	assert.equal(invalid.state.get(updatePlatforms[0].origin).enabled, false)
-	const rejected = platformMock({ uploadStatus: 554 })
-	await publishPlatforms(release, { YUDREAM_API_KEY: 'test-yudream' }, rejected.fetcher)
-	assert.equal(rejected.state.get(updatePlatforms[0].origin).enabled, true)
 })
 
 test('uploads to YuDream and safely reuses verified published artifacts', async () => {
@@ -404,29 +426,73 @@ test('accepts canonical string sizes from the servers and reuses staged uploads'
 	)
 })
 
-test('registers the signed GitHub updater URL after the platform resets a large upload', async () => {
-	const mock = platformMock({ resetUpload: true })
-	await publishPlatforms(release, { YUDREAM_API_KEY: 'test-yudream' }, mock.fetcher)
-	const published = mock.state.get(updatePlatforms[0].origin)
-	const updater = published.artifacts.find((artifact) => artifact.kind === 'updater')
-	assert.equal(updater.hostedLocally, false)
-	assert.equal(updater.downloadUrl, artifacts[0].downloadUrl)
-	assert.equal(updater.signature, signature)
-	assert.equal(updater.sha256, sha256)
+test('keeps a new release disabled if the signed updater upload fails', async () => {
+	for (const [options, expectedError] of [
+		[{ resetUpload: true }, /ECONNRESET/],
+		[{ uploadStatus: () => 554 }, /HTTP 554/],
+	]) {
+		const mock = platformMock(options)
+		await assert.rejects(
+			publishPlatforms(release, { YUDREAM_API_KEY: 'test-yudream' }, mock.fetcher),
+			expectedError,
+		)
+		const staged = mock.state.get(updatePlatforms[0].origin)
+		assert.equal(staged.enabled, false)
+		assert.deepEqual(staged.artifacts, [])
+	}
+})
+
+test('hosts the updater even when manual installers fall back to GitHub', async () => {
+	const mock = platformMock({ uploadStatus: (kind) => (kind === 'installer' ? 554 : undefined) })
+	const value = { ...release, artifacts: [installer, ...artifacts] }
+	await publishPlatforms(value, { YUDREAM_API_KEY: 'test-yudream' }, mock.fetcher)
+	const { origin } = updatePlatforms[0]
+	const published = mock.state.get(origin)
 	assert.equal(published.enabled, true)
 	assert.equal(
-		mock.requests.filter((request) => request.pathname.endsWith('/artifacts/upload')).length,
+		published.artifacts.find((artifact) => artifact.kind === 'installer').downloadUrl,
+		installer.downloadUrl,
+	)
+	const updater = published.artifacts.find((artifact) => artifact.kind === 'updater')
+	assert.equal(updater.hostedLocally, true)
+	assert.equal(
+		updater.downloadUrl,
+		`${origin}/api/plugins/ymcl-content/v1/update/files/${version}/${artifacts[0].filename}`,
+	)
+})
+
+test('moves a published GitHub updater to YuDream while the release stays enabled', async () => {
+	const mock = platformMock()
+	const value = { ...release, artifacts: [...artifacts, installer] }
+	const { origin } = updatePlatforms[0]
+	const externalUpdater = { ...artifacts[0], hostedLocally: false, id: 'existing-updater' }
+	const externalInstaller = { ...installer, hostedLocally: false }
+	mock.state.set(origin, {
+		...value,
+		forceUpdate: true,
+		enabled: true,
+		artifacts: [externalUpdater, externalInstaller],
+	})
+	const environment = { YUDREAM_API_KEY: 'test-yudream' }
+	await publishPlatforms(value, environment, mock.fetcher)
+	await publishPlatforms(value, environment, mock.fetcher)
+	const published = mock.state.get(origin)
+	const updater = published.artifacts.find((artifact) => artifact.kind === 'updater')
+	assert.equal(published.enabled, true)
+	assert.equal(published.forceUpdate, true)
+	assert.equal(updater.id, externalUpdater.id)
+	assert.equal(updater.hostedLocally, true)
+	assert.equal(updater.signature, signature)
+	assert.equal(updater.sha256, sha256)
+	assert.deepEqual(
+		published.artifacts.find((artifact) => artifact.kind === 'installer'),
+		externalInstaller,
+	)
+	assert.equal(mock.downloads(), 1)
+	assert.equal(
+		mock.requests.filter((request) => request.method === 'POST').length,
 		1,
 	)
-	const invalid = platformMock({
-		resetUpload: true,
-		portableUrl: 'https://untrusted.example/update.zip',
-	})
-	await assert.rejects(
-		publishPlatforms(release, { YUDREAM_API_KEY: 'test-yudream' }, invalid.fetcher),
-		/updater download URL or metadata mismatch/,
-	)
-	assert.equal(invalid.state.get(updatePlatforms[0].origin).enabled, false)
 })
 
 test('missing YuDream credentials fail before sending requests or downloading artifacts', async () => {
