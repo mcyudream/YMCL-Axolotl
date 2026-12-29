@@ -147,10 +147,15 @@ function canUseVerifiedReleaseUrl(error) {
 
 export async function downloadArtifact(artifact, directory, fetcher = fetch) {
 	const started = Date.now()
-	console.log(`[GitHub] Downloading ${artifact.filename} (${artifact.size} bytes)`)
+	const source = new URL(artifact.downloadUrl).hostname
+	const sourceName = source === 'github.com' ? 'GitHub' : source
+	console.log(`[${sourceName}] Downloading ${artifact.filename} (${artifact.size} bytes)`)
 	try {
 		const response = await fetcher(artifact.downloadUrl, {
 			signal: AbortSignal.timeout(10 * 60_000),
+			...(source === 'gh-proxy.com'
+				? { redirect: 'error', headers: { Accept: 'application/json' } }
+				: {}),
 		})
 		if (!response.ok || !response.body)
 			throw new Error(`Download failed for ${artifact.filename}: HTTP ${response.status}`)
@@ -174,12 +179,12 @@ export async function downloadArtifact(artifact, directory, fetcher = fetch) {
 			throw new Error(`Digest or size mismatch for ${artifact.filename}`)
 		}
 		console.log(
-			`[GitHub] Verified SHA-256 and size of ${artifact.filename} in ${Date.now() - started}ms`,
+			`[${sourceName}] Verified SHA-256 and size of ${artifact.filename} in ${Date.now() - started}ms`,
 		)
 		return destination
 	} catch (error) {
 		throw new Error(
-			`GitHub download ${artifact.filename} failed after ${Date.now() - started}ms: ${failureDetails(error)}`,
+			`${sourceName} download ${artifact.filename} failed after ${Date.now() - started}ms: ${failureDetails(error)}`,
 		)
 	}
 }
@@ -247,6 +252,13 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 	const admin = `${pluginPath}/admin/update/releases`
 	const releasePath = `${admin}/${encodeURIComponent(release.version)}`
 	const updaters = release.artifacts.filter((artifact) => artifact.kind === 'updater')
+	const legacyUpdaterUrl =
+		'https://github.com/mcyudream/YMCL-Axolotl/releases/download/v2.3.2/YMCL_2.3.2_x64-setup.nsis.zip'
+	const recoveryUrl = (artifact) =>
+		release.version === '2.3.2' && artifact.kind === 'updater' && artifact.downloadUrl === legacyUpdaterUrl
+			? `https://gh-proxy.com/${legacyUpdaterUrl}`
+			: undefined
+	const repairedUrls = new Map()
 	const hostedFileUrl = (filename) =>
 		`${origin}${pluginPath}/v1/update/files/${encodeURIComponent(release.version)}/${encodeURIComponent(filename)}`
 	const isHostedUpdater = (artifact) =>
@@ -345,6 +357,21 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 		return updated
 	}
 
+	async function registerReleaseUrl(artifact, id = artifact.filename) {
+		const registered = await request(`${releasePath}/artifacts`, {
+			method: 'POST',
+			body: { ...artifact, id, mode: 'url' },
+		})
+		if (
+			!registered.artifacts?.some(
+				(actual) =>
+					matchesArtifact(actual, artifact) && actual.downloadUrl === artifact.downloadUrl,
+			)
+		)
+			throw new Error(`${origin}: ${artifact.kind} download URL or metadata mismatch`)
+		return registered
+	}
+
 	const existing = await request(releasePath, { optional: true })
 	if (existing?.enabled) {
 		if (
@@ -357,7 +384,8 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 						matchesArtifact(actual, expected) &&
 						(!['portable', 'updater'].includes(expected.kind) ||
 							(expected.kind === 'updater' ? isHostedUpdater(actual) : actual.hostedLocally) ||
-							actual.downloadUrl === expected.downloadUrl),
+							actual.downloadUrl === expected.downloadUrl ||
+							(actual.downloadUrl && actual.downloadUrl === recoveryUrl(expected))),
 				),
 			)
 		) {
@@ -365,26 +393,22 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 		}
 		for (const artifact of updaters) {
 			const current = existing.artifacts.find((actual) => matchesArtifact(actual, artifact))
-			if (!isHostedUpdater(current)) await uploadArtifact(artifact, current.id ?? artifact.filename, true)
+			if (isHostedUpdater(current)) continue
+			const url = recoveryUrl(artifact)
+			const id = current.id ?? artifact.filename
+			if (url) {
+				const mirrored = { ...artifact, downloadUrl: url }
+				await artifactFile(mirrored)
+				if (current.downloadUrl !== url) await registerReleaseUrl(mirrored, id)
+				repairedUrls.set(artifact.filename, url)
+			} else {
+				await uploadArtifact(artifact, id, true)
+			}
 		}
 	} else {
 		const { artifacts: expectedArtifacts, ...metadata } = release
 		let staged = await request(admin, { method: 'POST', body: { ...metadata, enabled: false } })
 		let useReleaseUrls = false
-		const registerReleaseUrl = async (artifact) => {
-			const registered = await request(`${releasePath}/artifacts`, {
-				method: 'POST',
-				body: { ...artifact, id: artifact.filename, mode: 'url' },
-			})
-			if (
-				!registered.artifacts?.some(
-					(actual) =>
-						matchesArtifact(actual, artifact) && actual.downloadUrl === artifact.downloadUrl,
-				)
-			)
-				throw new Error(`${origin}: ${artifact.kind} download URL or metadata mismatch`)
-			return registered
-		}
 		const uploadOrder = [
 			...updaters,
 			...expectedArtifacts.filter((artifact) => artifact.kind !== 'updater'),
@@ -437,12 +461,10 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 	if (manifest.version !== release.version)
 		throw new Error(`${origin}: public manifest version mismatch`)
 	for (const artifact of updaters) {
+		const expectedUrl = repairedUrls.get(artifact.filename) ?? hostedFileUrl(artifact.filename)
 		for (const target of artifact.targetPlatforms) {
 			const actual = manifest.platforms?.[target]
-			if (
-				actual?.signature !== artifact.signature ||
-				actual.url !== hostedFileUrl(artifact.filename)
-			) {
+			if (actual?.signature !== artifact.signature || actual.url !== expectedUrl) {
 				throw new Error(
 					`${origin}: public updater signature or download URL mismatch for ${target}`,
 				)

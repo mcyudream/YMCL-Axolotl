@@ -244,11 +244,18 @@ function platformMock({
 	portableUrl,
 	resetUpload = false,
 	uploadStatus,
+	proxyBytes,
 } = {}) {
 	const state = new Map()
 	const requests = []
 	let downloads = 0
 	const fetcher = async (url, options = {}) => {
+		if (url.startsWith('https://gh-proxy.com/https://github.com/')) {
+			assert.equal(options.redirect, 'error')
+			assert.equal(options.headers.Accept, 'application/json')
+			downloads++
+			return new Response(proxyBytes ?? bytes)
+		}
 		if (url.startsWith('https://github.com/')) {
 			downloads++
 			return new Response(bytes)
@@ -262,13 +269,13 @@ function platformMock({
 			const platforms = {}
 			for (const artifact of record.artifacts)
 				for (const target of artifact.targetPlatforms) {
-					const localUrl = `${origin}/api/plugins/ymcl-content/v1/update/files/${version}/${artifact.filename}`
+					const localUrl = `${origin}/api/plugins/ymcl-content/v1/update/files/${record.version}/${artifact.filename}`
 					platforms[target] = {
 						signature: artifact.signature,
 						url: artifact.downloadUrl ?? (artifact.fileKey ? localUrl : undefined),
 					}
 				}
-			return Response.json({ version, platforms })
+			return Response.json({ version: record.version, platforms })
 		}
 		assert.ok(options.headers['X-API-Key'])
 		if (options.method === 'GET') {
@@ -502,6 +509,37 @@ test('moves a published GitHub updater to YuDream while the release stays enable
 		mock.requests.filter((request) => request.method === 'POST').length,
 		1,
 	)
+})
+
+test('repairs the published 2.3.2 download only after verifying the original updater bytes', async () => {
+	const updater = {
+		...artifacts[0],
+		filename: 'YMCL_2.3.2_x64-setup.nsis.zip',
+		downloadUrl: 'https://github.com/mcyudream/YMCL-Axolotl/releases/download/v2.3.2/YMCL_2.3.2_x64-setup.nsis.zip',
+	}
+	const value = { ...release, channel: 'release', version: '2.3.2', artifacts: [updater] }
+	const { origin } = updatePlatforms[0]
+	const existing = {
+		...value,
+		enabled: true,
+		artifacts: [{ ...updater, hostedLocally: false, id: 'published-updater' }],
+	}
+	const environment = { YUDREAM_API_KEY: 'test-yudream' }
+	const corrupt = platformMock({ proxyBytes: Buffer.alloc(bytes.length) })
+	corrupt.state.set(origin, structuredClone(existing))
+	await assert.rejects(publishPlatforms(value, environment, corrupt.fetcher), /Digest or size mismatch/)
+	assert.ok(corrupt.requests.every((request) => request.method === 'GET'))
+
+	const mock = platformMock()
+	mock.state.set(origin, structuredClone(existing))
+	await publishPlatforms(value, environment, mock.fetcher)
+	await publishPlatforms(value, environment, mock.fetcher)
+	const repaired = mock.state.get(origin).artifacts[0]
+	assert.equal(repaired.id, 'published-updater')
+	assert.equal(repaired.downloadUrl, `https://gh-proxy.com/${updater.downloadUrl}`)
+	assert.equal(repaired.signature, updater.signature)
+	assert.equal(repaired.sha256, updater.sha256)
+	assert.equal(mock.requests.filter((request) => request.method === 'POST').length, 1)
 })
 
 test('missing YuDream credentials fail before sending requests or downloading artifacts', async () => {
