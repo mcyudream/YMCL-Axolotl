@@ -276,26 +276,43 @@ function platformMock({
 				? Response.json({ code: 200, data: record })
 				: Response.json({}, { status: 404 })
 		}
-		if (options.method === 'POST' && pathname.endsWith('/artifacts')) {
-			const artifact = JSON.parse(options.body)
+		const json = typeof options.body === 'string' ? JSON.parse(options.body) : null
+		if (pathname.endsWith('/artifacts') && json?.mode === 'url') {
 			record.artifacts = [
-				...record.artifacts.filter((item) => item.filename !== artifact.filename),
+				...record.artifacts.filter((item) => item.filename !== json.filename),
 				{
-					...artifact,
+					...json,
 					hostedLocally: false,
 					fileKey: null,
-					downloadUrl: portableUrl ?? artifact.downloadUrl,
+					downloadUrl: portableUrl ?? json.downloadUrl,
 				},
 			]
-		} else if (options.body instanceof FormData) {
-			const body = options.body
+		} else if (options.body instanceof FormData || json?.mode === 'file') {
+			let uploaded
+			if (json) {
+				const { data, mode, ...metadata } = json
+				assert.ok(pathname.endsWith('/artifacts'))
+				assert.equal(mode, 'file')
+				assert.equal(metadata.sha256, undefined)
+				assert.deepEqual(Buffer.from(data, 'base64'), bytes)
+				uploaded = metadata
+			} else {
+				const body = options.body
+				assert.deepEqual(Buffer.from(await body.get('file').arrayBuffer()), bytes)
+				uploaded = Object.fromEntries(
+					['id', 'kind', 'variant', 'platform', 'architecture', 'filename', 'signature'].map(
+						(name) => [name, body.get(name)],
+					),
+				)
+				uploaded.targetPlatforms = body.get('targetPlatforms').split(',')
+			}
 			if (record.enabled) {
 				assert.ok(
 					record.artifacts.some(
 						(artifact) =>
 							artifact.kind === 'updater' &&
 							!artifact.hostedLocally &&
-							artifact.id === body.get('id'),
+							artifact.id === uploaded.id,
 					),
 				)
 			}
@@ -303,15 +320,8 @@ function platformMock({
 				throw new TypeError('fetch failed', {
 					cause: Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
 				})
-			const status = uploadStatus?.(body.get('kind'))
+			const status = uploadStatus?.(uploaded.kind)
 			if (status) return Response.json({ message: 'upload failed' }, { status })
-			assert.deepEqual(Buffer.from(await body.get('file').arrayBuffer()), bytes)
-			const uploaded = Object.fromEntries(
-				['id', 'kind', 'variant', 'platform', 'architecture', 'filename', 'signature'].map(
-					(name) => [name, body.get(name)],
-				),
-			)
-			uploaded.targetPlatforms = body.get('targetPlatforms').split(',')
 			Object.assign(uploaded, {
 				size: stringSizes ? String(bytes.length) : bytes.length,
 				sha256: corrupt ? '0'.repeat(64) : sha256,
@@ -323,8 +333,7 @@ function platformMock({
 				uploaded,
 			]
 		} else {
-			const body = JSON.parse(options.body)
-			record = { ...record, ...body, artifacts: body.artifacts ?? record?.artifacts ?? [] }
+			record = { ...record, ...json, artifacts: json.artifacts ?? record?.artifacts ?? [] }
 			state.set(origin, record)
 		}
 		return Response.json({ code: 200, data: record })

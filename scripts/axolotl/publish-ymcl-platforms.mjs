@@ -13,6 +13,12 @@ export const updatePlatforms = [{ origin: 'https://www.yudream.online', secret: 
 const pluginPath = '/api/plugins/ymcl-content'
 const expectedTargets = ['windows-x86_64']
 const uploadTimeoutSeconds = 5 * 60
+const retryableReadErrors = new Set([
+	'UND_ERR_CONNECT_TIMEOUT',
+	'UND_ERR_SOCKET',
+	'ECONNRESET',
+	'ETIMEDOUT',
+])
 const retryableUploadErrors = new Set([7, 18, 28, 35, 52, 55, 56, 92, 'ECONNRESET', 'ETIMEDOUT'])
 const retryableUploadStatuses = new Set([408, 413, 429, 500, 502, 503, 504, 554])
 
@@ -248,10 +254,8 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 		artifact.fileKey &&
 		(!artifact.downloadUrl || artifact.downloadUrl === hostedFileUrl(artifact.filename))
 
-	async function request(
-		path,
-		{ method = 'GET', body, file, publicRequest = false, optional = false } = {},
-	) {
+	async function request(path, requestOptions = {}, remainingReadRetries = 2) {
+		const { method = 'GET', body, file, publicRequest = false, optional = false } = requestOptions
 		const multipart = body instanceof FormData
 		const started = Date.now()
 		const context = `${origin}: ${method} ${path}`
@@ -265,7 +269,7 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 					...(body && !multipart ? { 'Content-Type': 'application/json' } : {}),
 				},
 				...(body ? { body: multipart ? body : JSON.stringify(body) } : {}),
-				signal: AbortSignal.timeout(multipart ? 10 * 60_000 : 30_000),
+				signal: AbortSignal.timeout(file ? uploadTimeoutSeconds * 1000 : 30_000),
 				redirect: 'error',
 			}
 			const response =
@@ -285,6 +289,12 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 			}
 			return data.data ?? data
 		} catch (error) {
+			const code = error.cause?.code ?? error.code
+			if (method === 'GET' && remainingReadRetries > 0 && retryableReadErrors.has(code)) {
+				console.warn(`${context} failed with ${code}; retrying`)
+				await new Promise((resolve) => setTimeout(resolve, 1000))
+				return request(path, requestOptions, remainingReadRetries - 1)
+			}
 			throw new Error(
 				`${context} failed after ${Date.now() - started}ms: ${failureDetails(error, [apiKey])}`,
 				{ cause: error },
@@ -292,18 +302,32 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 		}
 	}
 
-	async function uploadArtifact(artifact, id = artifact.filename) {
+	async function uploadArtifact(artifact, id = artifact.filename, registerFile = false) {
 		const file = await artifactFile(artifact)
-		const body = new FormData()
-		body.append('file', await openAsBlob(file), artifact.filename)
-		for (const name of ['kind', 'variant', 'platform', 'architecture', 'filename', 'signature']) {
-			if (artifact[name]) body.append(name, artifact[name])
+		const { kind, variant, platform, architecture, filename, signature } = artifact
+		const metadata = { id, kind, variant, platform, architecture, filename, signature }
+		const targetPlatforms = artifact.targetPlatforms ?? []
+		let path = `${releasePath}/artifacts`
+		let body
+		if (registerFile) {
+			body = {
+				...metadata,
+				targetPlatforms,
+				mode: 'file',
+				data: (await readFile(file)).toString('base64'),
+			}
+		} else {
+			path += '/upload'
+			body = new FormData()
+			body.append('file', await openAsBlob(file), filename)
+			for (const [name, value] of Object.entries(metadata)) {
+				if (value) body.append(name, value)
+			}
+			body.append('targetPlatforms', targetPlatforms.join(','))
 		}
-		body.append('id', id)
-		body.append('targetPlatforms', (artifact.targetPlatforms ?? []).join(','))
 		let updated
 		try {
-			updated = await request(`${releasePath}/artifacts/upload`, { method: 'POST', body, file })
+			updated = await request(path, { method: 'POST', body, file })
 		} catch (error) {
 			if (artifact.kind === 'updater' || !canUseVerifiedReleaseUrl(error)) throw error
 			return null
@@ -341,7 +365,7 @@ export async function publishPlatform(platform, apiKey, release, artifactFile, f
 		}
 		for (const artifact of updaters) {
 			const current = existing.artifacts.find((actual) => matchesArtifact(actual, artifact))
-			if (!isHostedUpdater(current)) await uploadArtifact(artifact, current.id ?? artifact.filename)
+			if (!isHostedUpdater(current)) await uploadArtifact(artifact, current.id ?? artifact.filename, true)
 		}
 	} else {
 		const { artifacts: expectedArtifacts, ...metadata } = release
